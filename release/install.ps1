@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = "Stop"
 $AssetBase = "https://www.lexmet.com/collector"
 $InstallDir = Join-Path $env:LOCALAPPDATA "TokenUsage\app"
-$CollectorSha256 = "f1c2af9408f44f414f2aa74565f658f3dba9a2ee2cf393a0cbe0548dfef0f06f"
+$CollectorSha256 = "64e6e2c790b930dc70968b6c1103321856f4a430f5eca39479db8cfe95ca9506"
 $AllowedAssetUrls = @(
   "$AssetBase/token-usage-collector.mjs",
   "$AssetBase/token-usage-collector.mjs.sha256"

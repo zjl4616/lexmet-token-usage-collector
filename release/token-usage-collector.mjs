@@ -1210,16 +1210,1816 @@ var JSONParser = class {
   }
 };
 
+// src/generated-pricing-catalog.mjs
+var generated_pricing_catalog_default = {
+  "schemaVersion": 1,
+  "catalogVersion": "sub2-47f8e64774c815684646",
+  "generatedAt": "2026-07-28T23:36:53.000Z",
+  "upstream": {
+    "repository": "https://github.com/Wei-Shaw/model-price-repo",
+    "commit": "0ea166816ee6f2f6bc0c719c71b9e3699e565281",
+    "sha256": "ef94297cac6b4f396e830305a4d69b63bd12a7655324ced53703e3ad1d114261"
+  },
+  "aliases": {
+    "gpt-5.6": "gpt-5.6-sol",
+    "gpt-5-6": "gpt-5.6-sol",
+    "claude-sonnet-4": "claude-sonnet-4-20250514",
+    "claude-opus-4": "claude-opus-4-20250514"
+  },
+  "models": {
+    "claude-3-7-sonnet-20250219": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 3e6,
+        "output": 15e6,
+        "cacheRead": 3e5,
+        "cacheWrite5m": 375e4,
+        "cacheWrite1h": 6e6
+      }
+    },
+    "claude-3-haiku-20240307": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 25e4,
+        "output": 125e4,
+        "cacheRead": 3e4,
+        "cacheWrite5m": 3e5,
+        "cacheWrite1h": 6e6
+      }
+    },
+    "claude-3-opus-20240229": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 15e6,
+        "output": 75e6,
+        "cacheRead": 15e5,
+        "cacheWrite5m": 1875e4,
+        "cacheWrite1h": 6e6
+      }
+    },
+    "claude-4-opus-20250514": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 15e6,
+        "output": 75e6,
+        "cacheRead": 15e5,
+        "cacheWrite5m": 1875e4,
+        "cacheWrite1h": 3e7
+      }
+    },
+    "claude-4-sonnet-20250514": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 3e6,
+        "output": 15e6,
+        "cacheRead": 3e5,
+        "cacheWrite5m": 375e4,
+        "cacheWrite1h": 6e6
+      }
+    },
+    "claude-fable-5": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 1e7,
+        "output": 5e7,
+        "cacheRead": 1e6,
+        "cacheWrite5m": 125e5,
+        "cacheWrite1h": 2e7
+      }
+    },
+    "claude-haiku-4-5": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 1e6,
+        "output": 5e6,
+        "cacheRead": 1e5,
+        "cacheWrite5m": 125e4,
+        "cacheWrite1h": 2e6
+      }
+    },
+    "claude-haiku-4-5-20251001": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 1e6,
+        "output": 5e6,
+        "cacheRead": 1e5,
+        "cacheWrite5m": 125e4,
+        "cacheWrite1h": 2e6
+      }
+    },
+    "claude-mythos-5": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 1e7,
+        "output": 5e7,
+        "cacheRead": 1e6,
+        "cacheWrite5m": 125e5,
+        "cacheWrite1h": 2e7
+      }
+    },
+    "claude-opus-4-1": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 15e6,
+        "output": 75e6,
+        "cacheRead": 15e5,
+        "cacheWrite5m": 1875e4,
+        "cacheWrite1h": 3e7
+      }
+    },
+    "claude-opus-4-1-20250805": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 15e6,
+        "output": 75e6,
+        "cacheRead": 15e5,
+        "cacheWrite5m": 1875e4,
+        "cacheWrite1h": 3e7
+      }
+    },
+    "claude-opus-4-20250514": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 15e6,
+        "output": 75e6,
+        "cacheRead": 15e5,
+        "cacheWrite5m": 1875e4,
+        "cacheWrite1h": 3e7
+      }
+    },
+    "claude-opus-4-5": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 5e6,
+        "output": 25e6,
+        "cacheRead": 5e5,
+        "cacheWrite5m": 625e4,
+        "cacheWrite1h": 1e7
+      }
+    },
+    "claude-opus-4-5-20251101": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 5e6,
+        "output": 25e6,
+        "cacheRead": 5e5,
+        "cacheWrite5m": 625e4,
+        "cacheWrite1h": 1e7
+      }
+    },
+    "claude-opus-4-6": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 5e6,
+        "output": 25e6,
+        "cacheRead": 5e5,
+        "cacheWrite5m": 625e4,
+        "cacheWrite1h": 1e7
+      }
+    },
+    "claude-opus-4-6-20260205": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 5e6,
+        "output": 25e6,
+        "cacheRead": 5e5,
+        "cacheWrite5m": 625e4,
+        "cacheWrite1h": 1e7
+      }
+    },
+    "claude-opus-4-6-thinking": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 5e6,
+        "output": 25e6,
+        "cacheRead": 5e5,
+        "cacheWrite5m": 625e4,
+        "cacheWrite1h": 1e7
+      }
+    },
+    "claude-opus-4-7": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 5e6,
+        "output": 25e6,
+        "cacheRead": 5e5,
+        "cacheWrite5m": 625e4,
+        "cacheWrite1h": 1e7
+      }
+    },
+    "claude-opus-4-7-20260416": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 5e6,
+        "output": 25e6,
+        "cacheRead": 5e5,
+        "cacheWrite5m": 625e4,
+        "cacheWrite1h": 1e7
+      }
+    },
+    "claude-opus-4-8": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 5e6,
+        "output": 25e6,
+        "cacheRead": 5e5,
+        "cacheWrite5m": 625e4,
+        "cacheWrite1h": 1e7
+      }
+    },
+    "claude-opus-5": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 5e6,
+        "output": 25e6,
+        "cacheRead": 5e5,
+        "cacheWrite5m": 625e4,
+        "cacheWrite1h": 1e7
+      }
+    },
+    "claude-sonnet-4-20250514": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 3e6,
+        "output": 15e6,
+        "cacheRead": 3e5,
+        "cacheWrite5m": 375e4,
+        "cacheWrite1h": 6e6
+      }
+    },
+    "claude-sonnet-4-5": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 3e6,
+        "output": 15e6,
+        "cacheRead": 3e5,
+        "cacheWrite5m": 375e4,
+        "cacheWrite1h": 6e6
+      }
+    },
+    "claude-sonnet-4-5-20250929": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 3e6,
+        "output": 15e6,
+        "cacheRead": 3e5,
+        "cacheWrite5m": 375e4,
+        "cacheWrite1h": 6e6
+      }
+    },
+    "claude-sonnet-4-5-20250929-v1:0": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 3e6,
+        "output": 15e6,
+        "cacheRead": 3e5,
+        "cacheWrite5m": 375e4,
+        "cacheWrite1h": 6e6
+      }
+    },
+    "claude-sonnet-4-6": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 3e6,
+        "output": 15e6,
+        "cacheRead": 3e5,
+        "cacheWrite5m": 375e4,
+        "cacheWrite1h": 6e6
+      }
+    },
+    "claude-sonnet-5": {
+      "provider": "Anthropic",
+      "rates": {
+        "input": 2e6,
+        "output": 1e7,
+        "cacheRead": 2e5,
+        "cacheWrite5m": 25e5,
+        "cacheWrite1h": 4e6
+      }
+    },
+    "codex-auto-review": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 5e6,
+        "output": 3e7,
+        "cacheRead": 5e5,
+        "longInput": 1e7,
+        "longOutput": 45e6,
+        "longCacheRead": 1e6
+      },
+      "longContextThresholdTokens": 272e3
+    },
+    "deepseek-chat": {
+      "provider": "DeepSeek",
+      "rates": {
+        "input": 28e4,
+        "output": 42e4,
+        "cacheRead": 28e3
+      }
+    },
+    "deepseek-reasoner": {
+      "provider": "DeepSeek",
+      "rates": {
+        "input": 28e4,
+        "output": 42e4,
+        "cacheRead": 28e3
+      }
+    },
+    "deepseek-v3-2-251201": {
+      "provider": "DeepSeek",
+      "rates": {
+        "input": 0,
+        "output": 0
+      }
+    },
+    "deepseek-v4-flash": {
+      "provider": "DeepSeek",
+      "rates": {
+        "input": 14e4,
+        "output": 28e4,
+        "cacheRead": 2800,
+        "cacheWrite5m": 0
+      }
+    },
+    "deepseek-v4-pro": {
+      "provider": "DeepSeek",
+      "rates": {
+        "input": 435e3,
+        "output": 87e4,
+        "cacheRead": 3625,
+        "cacheWrite5m": 0
+      }
+    },
+    "gemini-2.0-flash": {
+      "provider": "Google",
+      "rates": {
+        "input": 1e5,
+        "output": 4e5,
+        "cacheRead": 25e3
+      }
+    },
+    "gemini-2.0-flash-001": {
+      "provider": "Google",
+      "rates": {
+        "input": 15e4,
+        "output": 6e5,
+        "cacheRead": 37500
+      }
+    },
+    "gemini-2.0-flash-exp-image-generation": {
+      "provider": "Google",
+      "rates": {
+        "input": 0,
+        "output": 0
+      }
+    },
+    "gemini-2.0-flash-lite": {
+      "provider": "Google",
+      "rates": {
+        "input": 75e3,
+        "output": 3e5,
+        "cacheRead": 18750
+      }
+    },
+    "gemini-2.0-flash-lite-001": {
+      "provider": "Google",
+      "rates": {
+        "input": 75e3,
+        "output": 3e5,
+        "cacheRead": 18750
+      }
+    },
+    "gemini-2.5-computer-use-preview-10-2025": {
+      "provider": "Google",
+      "rates": {
+        "input": 125e4,
+        "output": 1e7
+      }
+    },
+    "gemini-2.5-flash": {
+      "provider": "Google",
+      "rates": {
+        "input": 3e5,
+        "output": 25e5,
+        "cacheRead": 3e4
+      }
+    },
+    "gemini-2.5-flash-image": {
+      "provider": "Google",
+      "rates": {
+        "input": 3e5,
+        "output": 25e5,
+        "cacheRead": 3e4
+      }
+    },
+    "gemini-2.5-flash-lite": {
+      "provider": "Google",
+      "rates": {
+        "input": 1e5,
+        "output": 4e5,
+        "cacheRead": 1e4
+      }
+    },
+    "gemini-2.5-flash-lite-preview-06-17": {
+      "provider": "Google",
+      "rates": {
+        "input": 1e5,
+        "output": 4e5,
+        "cacheRead": 25e3
+      }
+    },
+    "gemini-2.5-flash-lite-preview-09-2025": {
+      "provider": "Google",
+      "rates": {
+        "input": 1e5,
+        "output": 4e5,
+        "cacheRead": 1e4
+      }
+    },
+    "gemini-2.5-flash-native-audio-latest": {
+      "provider": "Google",
+      "rates": {
+        "input": 3e5,
+        "output": 25e5
+      }
+    },
+    "gemini-2.5-flash-native-audio-preview-09-2025": {
+      "provider": "Google",
+      "rates": {
+        "input": 3e5,
+        "output": 25e5
+      }
+    },
+    "gemini-2.5-flash-native-audio-preview-12-2025": {
+      "provider": "Google",
+      "rates": {
+        "input": 3e5,
+        "output": 25e5
+      }
+    },
+    "gemini-2.5-flash-preview-09-2025": {
+      "provider": "Google",
+      "rates": {
+        "input": 3e5,
+        "output": 25e5,
+        "cacheRead": 75e3
+      }
+    },
+    "gemini-2.5-flash-preview-tts": {
+      "provider": "Google",
+      "rates": {
+        "input": 3e5,
+        "output": 25e5
+      }
+    },
+    "gemini-2.5-pro": {
+      "provider": "Google",
+      "rates": {
+        "input": 125e4,
+        "output": 1e7,
+        "cacheRead": 125e3
+      }
+    },
+    "gemini-2.5-pro-preview-tts": {
+      "provider": "Google",
+      "rates": {
+        "input": 125e4,
+        "output": 1e7,
+        "cacheRead": 125e3
+      }
+    },
+    "gemini-3-flash": {
+      "provider": "Google",
+      "rates": {
+        "input": 5e5,
+        "output": 3e6,
+        "cacheRead": 5e4
+      }
+    },
+    "gemini-3-flash-preview": {
+      "provider": "Google",
+      "rates": {
+        "input": 5e5,
+        "output": 3e6,
+        "cacheRead": 5e4
+      }
+    },
+    "gemini-3-pro-image": {
+      "provider": "Google",
+      "rates": {
+        "input": 2e6,
+        "output": 12e6
+      }
+    },
+    "gemini-3-pro-image-preview": {
+      "provider": "Google",
+      "rates": {
+        "input": 2e6,
+        "output": 12e6
+      }
+    },
+    "gemini-3-pro-preview": {
+      "provider": "Google",
+      "rates": {
+        "input": 2e6,
+        "output": 12e6,
+        "cacheRead": 2e5
+      }
+    },
+    "gemini-3.1-flash-image": {
+      "provider": "Google",
+      "rates": {
+        "input": 5e5,
+        "output": 3e6
+      }
+    },
+    "gemini-3.1-flash-image-preview": {
+      "provider": "Google",
+      "rates": {
+        "input": 5e5,
+        "output": 3e6
+      }
+    },
+    "gemini-3.1-flash-lite": {
+      "provider": "Google",
+      "rates": {
+        "input": 25e4,
+        "output": 15e5,
+        "cacheRead": 25e3
+      }
+    },
+    "gemini-3.1-flash-lite-preview": {
+      "provider": "Google",
+      "rates": {
+        "input": 25e4,
+        "output": 15e5,
+        "cacheRead": 25e3
+      }
+    },
+    "gemini-3.1-flash-live-preview": {
+      "provider": "Google",
+      "rates": {
+        "input": 75e4,
+        "output": 45e5
+      }
+    },
+    "gemini-3.1-pro-high": {
+      "provider": "Google",
+      "rates": {
+        "input": 2e6,
+        "output": 12e6,
+        "cacheRead": 2e5
+      }
+    },
+    "gemini-3.1-pro-low": {
+      "provider": "Google",
+      "rates": {
+        "input": 2e6,
+        "output": 12e6,
+        "cacheRead": 2e5
+      }
+    },
+    "gemini-3.1-pro-preview": {
+      "provider": "Google",
+      "rates": {
+        "input": 2e6,
+        "output": 12e6,
+        "cacheRead": 2e5
+      }
+    },
+    "gemini-3.1-pro-preview-customtools": {
+      "provider": "Google",
+      "rates": {
+        "input": 2e6,
+        "output": 12e6,
+        "cacheRead": 2e5
+      }
+    },
+    "gemini-3.5-flash": {
+      "provider": "Google",
+      "rates": {
+        "input": 15e5,
+        "output": 9e6,
+        "cacheRead": 15e4
+      }
+    },
+    "gemini-3.5-flash-lite": {
+      "provider": "Google",
+      "rates": {
+        "input": 3e5,
+        "output": 25e5,
+        "cacheRead": 3e4
+      }
+    },
+    "gemini-3.6-flash": {
+      "provider": "Google",
+      "rates": {
+        "input": 15e5,
+        "output": 75e5,
+        "cacheRead": 15e4
+      }
+    },
+    "gemini-embedding-001": {
+      "provider": "Google",
+      "rates": {
+        "input": 15e4,
+        "output": 0
+      }
+    },
+    "gemini-embedding-2": {
+      "provider": "Google",
+      "rates": {
+        "input": 2e5,
+        "output": 0
+      }
+    },
+    "gemini-embedding-2-preview": {
+      "provider": "Google",
+      "rates": {
+        "input": 2e5,
+        "output": 0
+      }
+    },
+    "gemini-exp-1206": {
+      "provider": "Google",
+      "rates": {
+        "input": 3e5,
+        "output": 25e5,
+        "cacheRead": 3e4
+      }
+    },
+    "gemini-flash-experimental": {
+      "provider": "Google",
+      "rates": {
+        "input": 0,
+        "output": 0
+      }
+    },
+    "gemini-flash-latest": {
+      "provider": "Google",
+      "rates": {
+        "input": 3e5,
+        "output": 25e5,
+        "cacheRead": 3e4
+      }
+    },
+    "gemini-flash-lite-latest": {
+      "provider": "Google",
+      "rates": {
+        "input": 1e5,
+        "output": 4e5,
+        "cacheRead": 1e4
+      }
+    },
+    "gemini-live-2.5-flash-preview-native-audio-09-2025": {
+      "provider": "Google",
+      "rates": {
+        "input": 3e5,
+        "output": 2e6,
+        "cacheRead": 75e3
+      }
+    },
+    "gemini-omni-flash-preview": {
+      "provider": "Google",
+      "rates": {
+        "input": 15e5,
+        "output": 9e6
+      }
+    },
+    "gemini-pro-latest": {
+      "provider": "Google",
+      "rates": {
+        "input": 125e4,
+        "output": 1e7,
+        "cacheRead": 125e3
+      }
+    },
+    "gemini-robotics-er-1.5-preview": {
+      "provider": "Google",
+      "rates": {
+        "input": 3e5,
+        "output": 25e5,
+        "cacheRead": 0
+      }
+    },
+    "glm-5.1": {
+      "provider": "zhipu",
+      "rates": {
+        "input": 14e5,
+        "output": 44e5,
+        "cacheRead": 28e4,
+        "cacheWrite5m": 1e6
+      }
+    },
+    "gpt-3.5-turbo": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 5e5,
+        "output": 15e5
+      }
+    },
+    "gpt-3.5-turbo-0125": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 5e5,
+        "output": 15e5
+      }
+    },
+    "gpt-3.5-turbo-1106": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 1e6,
+        "output": 2e6
+      }
+    },
+    "gpt-3.5-turbo-16k": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 3e6,
+        "output": 4e6
+      }
+    },
+    "gpt-3.5-turbo-instruct": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 15e5,
+        "output": 2e6
+      }
+    },
+    "gpt-3.5-turbo-instruct-0914": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 15e5,
+        "output": 2e6
+      }
+    },
+    "gpt-4": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 3e7,
+        "output": 6e7
+      }
+    },
+    "gpt-4-0125-preview": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 1e7,
+        "output": 3e7
+      }
+    },
+    "gpt-4-0314": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 3e7,
+        "output": 6e7
+      }
+    },
+    "gpt-4-0613": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 3e7,
+        "output": 6e7
+      }
+    },
+    "gpt-4-1106-preview": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 1e7,
+        "output": 3e7
+      }
+    },
+    "gpt-4-turbo": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 1e7,
+        "output": 3e7
+      }
+    },
+    "gpt-4-turbo-2024-04-09": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 1e7,
+        "output": 3e7
+      }
+    },
+    "gpt-4-turbo-preview": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 1e7,
+        "output": 3e7
+      }
+    },
+    "gpt-4.1": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 2e6,
+        "output": 8e6,
+        "cacheRead": 5e5
+      }
+    },
+    "gpt-4.1-2025-04-14": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 2e6,
+        "output": 8e6,
+        "cacheRead": 5e5
+      }
+    },
+    "gpt-4.1-mini": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 4e5,
+        "output": 16e5,
+        "cacheRead": 1e5
+      }
+    },
+    "gpt-4.1-mini-2025-04-14": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 4e5,
+        "output": 16e5,
+        "cacheRead": 1e5
+      }
+    },
+    "gpt-4.1-nano": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 1e5,
+        "output": 4e5,
+        "cacheRead": 25e3
+      }
+    },
+    "gpt-4.1-nano-2025-04-14": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 1e5,
+        "output": 4e5,
+        "cacheRead": 25e3
+      }
+    },
+    "gpt-4o": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e5,
+        "output": 1e7,
+        "cacheRead": 125e4
+      }
+    },
+    "gpt-4o-2024-05-13": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 5e6,
+        "output": 15e6
+      }
+    },
+    "gpt-4o-2024-08-06": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e5,
+        "output": 1e7,
+        "cacheRead": 125e4
+      }
+    },
+    "gpt-4o-2024-11-20": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e5,
+        "output": 1e7,
+        "cacheRead": 125e4
+      }
+    },
+    "gpt-4o-audio-preview": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e5,
+        "output": 1e7
+      }
+    },
+    "gpt-4o-audio-preview-2024-12-17": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e5,
+        "output": 1e7
+      }
+    },
+    "gpt-4o-audio-preview-2025-06-03": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e5,
+        "output": 1e7
+      }
+    },
+    "gpt-4o-mini": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 15e4,
+        "output": 6e5,
+        "cacheRead": 75e3
+      }
+    },
+    "gpt-4o-mini-2024-07-18": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 15e4,
+        "output": 6e5,
+        "cacheRead": 75e3
+      }
+    },
+    "gpt-4o-mini-audio-preview": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 15e4,
+        "output": 6e5
+      }
+    },
+    "gpt-4o-mini-audio-preview-2024-12-17": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 15e4,
+        "output": 6e5
+      }
+    },
+    "gpt-4o-mini-realtime-preview": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 6e5,
+        "output": 24e5,
+        "cacheRead": 3e5
+      }
+    },
+    "gpt-4o-mini-realtime-preview-2024-12-17": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 6e5,
+        "output": 24e5,
+        "cacheRead": 3e5
+      }
+    },
+    "gpt-4o-mini-search-preview": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 15e4,
+        "output": 6e5,
+        "cacheRead": 75e3
+      }
+    },
+    "gpt-4o-mini-search-preview-2025-03-11": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 15e4,
+        "output": 6e5,
+        "cacheRead": 75e3
+      }
+    },
+    "gpt-4o-mini-transcribe": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 125e4,
+        "output": 5e6
+      }
+    },
+    "gpt-4o-mini-transcribe-2025-03-20": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 125e4,
+        "output": 5e6
+      }
+    },
+    "gpt-4o-mini-transcribe-2025-12-15": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 125e4,
+        "output": 5e6
+      }
+    },
+    "gpt-4o-mini-tts": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e5,
+        "output": 1e7
+      }
+    },
+    "gpt-4o-mini-tts-2025-03-20": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e5,
+        "output": 1e7
+      }
+    },
+    "gpt-4o-mini-tts-2025-12-15": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e5,
+        "output": 1e7
+      }
+    },
+    "gpt-4o-realtime-preview": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 5e6,
+        "output": 2e7,
+        "cacheRead": 25e5
+      }
+    },
+    "gpt-4o-realtime-preview-2024-12-17": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 5e6,
+        "output": 2e7,
+        "cacheRead": 25e5
+      }
+    },
+    "gpt-4o-realtime-preview-2025-06-03": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 5e6,
+        "output": 2e7,
+        "cacheRead": 25e5
+      }
+    },
+    "gpt-4o-search-preview": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e5,
+        "output": 1e7,
+        "cacheRead": 125e4
+      }
+    },
+    "gpt-4o-search-preview-2025-03-11": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e5,
+        "output": 1e7,
+        "cacheRead": 125e4
+      }
+    },
+    "gpt-4o-transcribe": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e5,
+        "output": 1e7
+      }
+    },
+    "gpt-4o-transcribe-diarize": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e5,
+        "output": 1e7
+      }
+    },
+    "gpt-5": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 125e4,
+        "output": 1e7,
+        "cacheRead": 125e3
+      }
+    },
+    "gpt-5-2025-08-07": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 125e4,
+        "output": 1e7,
+        "cacheRead": 125e3
+      }
+    },
+    "gpt-5-chat": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 125e4,
+        "output": 1e7,
+        "cacheRead": 125e3
+      }
+    },
+    "gpt-5-chat-latest": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 125e4,
+        "output": 1e7,
+        "cacheRead": 125e3
+      }
+    },
+    "gpt-5-codex": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 125e4,
+        "output": 1e7,
+        "cacheRead": 125e3
+      }
+    },
+    "gpt-5-mini": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e4,
+        "output": 2e6,
+        "cacheRead": 25e3
+      }
+    },
+    "gpt-5-mini-2025-08-07": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e4,
+        "output": 2e6,
+        "cacheRead": 25e3
+      }
+    },
+    "gpt-5-nano": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 5e4,
+        "output": 4e5,
+        "cacheRead": 5e3
+      }
+    },
+    "gpt-5-nano-2025-08-07": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 5e4,
+        "output": 4e5,
+        "cacheRead": 5e3
+      }
+    },
+    "gpt-5-pro": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 15e6,
+        "output": 12e7
+      }
+    },
+    "gpt-5-pro-2025-10-06": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 15e6,
+        "output": 12e7
+      }
+    },
+    "gpt-5-search-api": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 125e4,
+        "output": 1e7,
+        "cacheRead": 125e3
+      }
+    },
+    "gpt-5-search-api-2025-10-14": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 125e4,
+        "output": 1e7,
+        "cacheRead": 125e3
+      }
+    },
+    "gpt-5.1": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 125e4,
+        "output": 1e7,
+        "cacheRead": 125e3
+      }
+    },
+    "gpt-5.1-2025-11-13": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 125e4,
+        "output": 1e7,
+        "cacheRead": 125e3
+      }
+    },
+    "gpt-5.1-chat-latest": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 125e4,
+        "output": 1e7,
+        "cacheRead": 125e3
+      }
+    },
+    "gpt-5.1-codex": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 125e4,
+        "output": 1e7,
+        "cacheRead": 125e3
+      }
+    },
+    "gpt-5.1-codex-max": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 125e4,
+        "output": 1e7,
+        "cacheRead": 125e3
+      }
+    },
+    "gpt-5.1-codex-mini": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e4,
+        "output": 2e6,
+        "cacheRead": 25e3
+      }
+    },
+    "gpt-5.2": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 175e4,
+        "output": 14e6,
+        "cacheRead": 175e3
+      }
+    },
+    "gpt-5.2-2025-12-11": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 175e4,
+        "output": 14e6,
+        "cacheRead": 175e3
+      }
+    },
+    "gpt-5.2-chat-latest": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 175e4,
+        "output": 14e6,
+        "cacheRead": 175e3
+      }
+    },
+    "gpt-5.2-codex": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 175e4,
+        "output": 14e6,
+        "cacheRead": 175e3
+      }
+    },
+    "gpt-5.2-pro": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 21e6,
+        "output": 168e6
+      }
+    },
+    "gpt-5.2-pro-2025-12-11": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 21e6,
+        "output": 168e6
+      }
+    },
+    "gpt-5.3-chat-latest": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 175e4,
+        "output": 14e6,
+        "cacheRead": 175e3
+      }
+    },
+    "gpt-5.3-codex": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 175e4,
+        "output": 14e6,
+        "cacheRead": 175e3
+      }
+    },
+    "gpt-5.3-codex-spark": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 175e4,
+        "output": 14e6,
+        "cacheRead": 175e3
+      }
+    },
+    "gpt-5.4": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e5,
+        "output": 15e6,
+        "cacheRead": 25e4,
+        "longInput": 5e6,
+        "longOutput": 225e5,
+        "longCacheRead": 5e5
+      },
+      "longContextThresholdTokens": 272e3
+    },
+    "gpt-5.4-2026-03-05": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e5,
+        "output": 15e6,
+        "cacheRead": 25e4,
+        "longInput": 5e6,
+        "longOutput": 225e5,
+        "longCacheRead": 5e5
+      },
+      "longContextThresholdTokens": 272e3
+    },
+    "gpt-5.4-mini": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 75e4,
+        "output": 45e5,
+        "cacheRead": 75e3
+      }
+    },
+    "gpt-5.4-mini-2026-03-17": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 75e4,
+        "output": 45e5,
+        "cacheRead": 75e3
+      }
+    },
+    "gpt-5.4-nano": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 2e5,
+        "output": 125e4,
+        "cacheRead": 2e4
+      }
+    },
+    "gpt-5.4-nano-2026-03-17": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 2e5,
+        "output": 125e4,
+        "cacheRead": 2e4
+      }
+    },
+    "gpt-5.4-pro": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 3e7,
+        "output": 18e7,
+        "cacheRead": 3e6,
+        "longInput": 6e7,
+        "longOutput": 27e7,
+        "longCacheRead": 6e6
+      },
+      "longContextThresholdTokens": 272e3
+    },
+    "gpt-5.4-pro-2026-03-05": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 3e7,
+        "output": 18e7,
+        "cacheRead": 3e6,
+        "longInput": 6e7,
+        "longOutput": 27e7,
+        "longCacheRead": 6e6
+      },
+      "longContextThresholdTokens": 272e3
+    },
+    "gpt-5.5": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 5e6,
+        "output": 3e7,
+        "cacheRead": 5e5,
+        "longInput": 1e7,
+        "longOutput": 45e6,
+        "longCacheRead": 1e6
+      },
+      "longContextThresholdTokens": 272e3
+    },
+    "gpt-5.5-2026-04-23": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 5e6,
+        "output": 3e7,
+        "cacheRead": 5e5,
+        "longInput": 1e7,
+        "longOutput": 45e6,
+        "longCacheRead": 1e6
+      },
+      "longContextThresholdTokens": 272e3
+    },
+    "gpt-5.5-pro": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 3e7,
+        "output": 18e7,
+        "cacheRead": 3e6,
+        "longInput": 6e7,
+        "longOutput": 27e7,
+        "longCacheRead": 6e6
+      },
+      "longContextThresholdTokens": 272e3
+    },
+    "gpt-5.5-pro-2026-04-23": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 3e7,
+        "output": 18e7,
+        "cacheRead": 3e6,
+        "longInput": 6e7,
+        "longOutput": 27e7,
+        "longCacheRead": 6e6
+      },
+      "longContextThresholdTokens": 272e3
+    },
+    "gpt-5.6": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 5e6,
+        "output": 3e7,
+        "cacheRead": 5e5,
+        "cacheWrite5m": 625e4,
+        "longInput": 1e7,
+        "longOutput": 45e6,
+        "longCacheRead": 1e6,
+        "longCacheWrite5m": 125e5
+      },
+      "longContextThresholdTokens": 272e3
+    },
+    "gpt-5.6-luna": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 1e6,
+        "output": 6e6,
+        "cacheRead": 1e5,
+        "cacheWrite5m": 125e4,
+        "longInput": 2e6,
+        "longOutput": 9e6,
+        "longCacheRead": 2e5,
+        "longCacheWrite5m": 25e5
+      },
+      "longContextThresholdTokens": 272e3
+    },
+    "gpt-5.6-sol": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 5e6,
+        "output": 3e7,
+        "cacheRead": 5e5,
+        "cacheWrite5m": 625e4,
+        "longInput": 1e7,
+        "longOutput": 45e6,
+        "longCacheRead": 1e6,
+        "longCacheWrite5m": 125e5
+      },
+      "longContextThresholdTokens": 272e3
+    },
+    "gpt-5.6-terra": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e5,
+        "output": 15e6,
+        "cacheRead": 25e4,
+        "cacheWrite5m": 3125e3,
+        "longInput": 5e6,
+        "longOutput": 225e5,
+        "longCacheRead": 5e5,
+        "longCacheWrite5m": 625e4
+      },
+      "longContextThresholdTokens": 272e3
+    },
+    "gpt-audio": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e5,
+        "output": 1e7
+      }
+    },
+    "gpt-audio-1.5": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e5,
+        "output": 1e7
+      }
+    },
+    "gpt-audio-2025-08-28": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 25e5,
+        "output": 1e7
+      }
+    },
+    "gpt-audio-mini": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 6e5,
+        "output": 24e5
+      }
+    },
+    "gpt-audio-mini-2025-10-06": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 6e5,
+        "output": 24e5
+      }
+    },
+    "gpt-audio-mini-2025-12-15": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 6e5,
+        "output": 24e5
+      }
+    },
+    "gpt-image-1.5": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 5e6,
+        "output": 1e7,
+        "cacheRead": 125e4
+      }
+    },
+    "gpt-image-1.5-2025-12-16": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 5e6,
+        "output": 1e7,
+        "cacheRead": 125e4
+      }
+    },
+    "gpt-image-2": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 5e6,
+        "output": 1e7,
+        "cacheRead": 125e4
+      }
+    },
+    "gpt-image-2-2026-04-21": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 5e6,
+        "output": 1e7,
+        "cacheRead": 125e4
+      }
+    },
+    "gpt-realtime": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 4e6,
+        "output": 16e6,
+        "cacheRead": 4e5
+      }
+    },
+    "gpt-realtime-1.5": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 4e6,
+        "output": 16e6,
+        "cacheRead": 4e5
+      }
+    },
+    "gpt-realtime-2": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 4e6,
+        "output": 16e6,
+        "cacheRead": 4e5
+      }
+    },
+    "gpt-realtime-2.1": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 4e6,
+        "output": 24e6,
+        "cacheRead": 4e5
+      }
+    },
+    "gpt-realtime-2.1-mini": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 6e5,
+        "output": 24e5,
+        "cacheRead": 6e4
+      }
+    },
+    "gpt-realtime-2025-08-28": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 4e6,
+        "output": 16e6,
+        "cacheRead": 4e5
+      }
+    },
+    "gpt-realtime-mini": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 6e5,
+        "output": 24e5
+      }
+    },
+    "gpt-realtime-mini-2025-10-06": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 6e5,
+        "output": 24e5,
+        "cacheRead": 6e4
+      }
+    },
+    "gpt-realtime-mini-2025-12-15": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 6e5,
+        "output": 24e5,
+        "cacheRead": 6e4
+      }
+    },
+    "grok-4.20-0309-non-reasoning": {
+      "provider": "xai",
+      "rates": {
+        "input": 125e4,
+        "output": 25e5,
+        "cacheRead": 2e5
+      }
+    },
+    "grok-4.20-0309-reasoning": {
+      "provider": "xai",
+      "rates": {
+        "input": 125e4,
+        "output": 25e5,
+        "cacheRead": 2e5
+      }
+    },
+    "grok-4.20-multi-agent-0309": {
+      "provider": "xai",
+      "rates": {
+        "input": 125e4,
+        "output": 25e5,
+        "cacheRead": 2e5
+      }
+    },
+    "grok-4.3": {
+      "provider": "xai",
+      "rates": {
+        "input": 125e4,
+        "output": 25e5,
+        "cacheRead": 2e5
+      }
+    },
+    "grok-4.5": {
+      "provider": "xai",
+      "rates": {
+        "input": 2e6,
+        "output": 6e6,
+        "cacheRead": 5e5
+      }
+    },
+    "grok-build-0.1": {
+      "provider": "xai",
+      "rates": {
+        "input": 1e6,
+        "output": 2e6,
+        "cacheRead": 2e5
+      }
+    },
+    "kimi-k2.5": {
+      "provider": "moonshot",
+      "rates": {
+        "input": 6e5,
+        "output": 225e4,
+        "cacheRead": 1e5,
+        "cacheWrite5m": 6e5
+      }
+    },
+    "kimi-k2.6": {
+      "provider": "moonshot",
+      "rates": {
+        "input": 954e3,
+        "output": 3961e3,
+        "cacheRead": 161e3,
+        "cacheWrite5m": 954e3
+      }
+    },
+    "minimax-m2.7": {
+      "provider": "minimax",
+      "rates": {
+        "input": 3e5,
+        "output": 12e5,
+        "cacheRead": 6e4,
+        "cacheWrite5m": 375e3
+      }
+    },
+    "o1-2024-12-17": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 15e6,
+        "output": 6e7,
+        "cacheRead": 75e5
+      }
+    },
+    "o1-pro": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 15e7,
+        "output": 6e8
+      }
+    },
+    "o1-pro-2025-03-19": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 15e7,
+        "output": 6e8
+      }
+    },
+    "o3": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 2e6,
+        "output": 8e6,
+        "cacheRead": 5e5
+      }
+    },
+    "o3-2025-04-16": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 2e6,
+        "output": 8e6,
+        "cacheRead": 5e5
+      }
+    },
+    "o3-deep-research": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 1e7,
+        "output": 4e7,
+        "cacheRead": 25e5
+      }
+    },
+    "o3-deep-research-2025-06-26": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 1e7,
+        "output": 4e7,
+        "cacheRead": 25e5
+      }
+    },
+    "o3-mini": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 11e5,
+        "output": 44e5,
+        "cacheRead": 55e4
+      }
+    },
+    "o3-mini-2025-01-31": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 11e5,
+        "output": 44e5,
+        "cacheRead": 55e4
+      }
+    },
+    "o3-pro": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 2e7,
+        "output": 8e7
+      }
+    },
+    "o3-pro-2025-06-10": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 2e7,
+        "output": 8e7
+      }
+    },
+    "o4-mini": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 11e5,
+        "output": 44e5,
+        "cacheRead": 275e3
+      }
+    },
+    "o4-mini-2025-04-16": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 11e5,
+        "output": 44e5,
+        "cacheRead": 275e3
+      }
+    },
+    "o4-mini-deep-research": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 2e6,
+        "output": 8e6,
+        "cacheRead": 5e5
+      }
+    },
+    "o4-mini-deep-research-2025-06-26": {
+      "provider": "OpenAI",
+      "rates": {
+        "input": 2e6,
+        "output": 8e6,
+        "cacheRead": 5e5
+      }
+    }
+  }
+};
+
 // src/token-usage-collector.mjs
-var VERSION = "0.3.5";
-var PRICING_VERSION = "2026-07-28.api-standard.v1";
-var STATE_VERSION = 3;
+var VERSION = "0.3.6";
+var PRICING_VERSION = generated_pricing_catalog_default.catalogVersion;
+var STATE_VERSION = 5;
 var PAIR_URL = "https://api.lexmet.com/api/token/v1/devices/pair";
 var UPLOAD_URL = "https://api.lexmet.com/api/token/v1/usage-events/batch";
-var ALLOWED_NETWORK_URLS = /* @__PURE__ */ new Set([PAIR_URL, UPLOAD_URL]);
+var RECONCILE_URL = "https://api.lexmet.com/api/token/v1/usage-events/reconcile";
+var ALLOWED_NETWORK_URLS = /* @__PURE__ */ new Set([PAIR_URL, UPLOAD_URL, RECONCILE_URL]);
 var DEFAULT_REQUEST_TIMEOUT_MS = 2e4;
-var UPLOAD_REQUEST_TIMEOUT_MS = 45e3;
-var UPLOAD_BATCH_SIZE = 10;
+var UPLOAD_REQUEST_TIMEOUT_MS = 12e4;
 var MAX_JSONL_RECORD_BYTES = 8 * 1024 * 1024;
 var MAX_JSON_DEPTH = 64;
 var MAX_JSON_STRING_LENGTH = 1024 * 1024;
@@ -1241,104 +3041,9 @@ var CLAUDE_PROJECTION_PATHS = [
   "$.uuid",
   "$.message.id",
   "$.message.model",
-  "$.message.usage.*"
-];
-var OPENAI_LONG_CONTEXT_THRESHOLD = 272e3;
-var OPENAI_PRICES = {
-  "gpt-5.6-sol": {
-    input: 5,
-    cacheRead: 0.5,
-    cacheWrite: 6.25,
-    output: 30,
-    longInput: 10,
-    longCacheRead: 1,
-    longCacheWrite: 12.5,
-    longOutput: 45
-  },
-  "gpt-5.6-terra": {
-    input: 2.5,
-    cacheRead: 0.25,
-    cacheWrite: 3.125,
-    output: 15,
-    longInput: 5,
-    longCacheRead: 0.5,
-    longCacheWrite: 6.25,
-    longOutput: 22.5
-  },
-  "gpt-5.6-luna": {
-    input: 1,
-    cacheRead: 0.1,
-    cacheWrite: 1.25,
-    output: 6,
-    longInput: 2,
-    longCacheRead: 0.2,
-    longCacheWrite: 2.5,
-    longOutput: 9
-  },
-  "gpt-5.5": {
-    input: 5,
-    cacheRead: 0.5,
-    cacheWrite: 5,
-    output: 30,
-    longInput: 10,
-    longCacheRead: 1,
-    longCacheWrite: 10,
-    longOutput: 45
-  }
-};
-var ANTHROPIC_PRICES = [
-  {
-    patterns: ["claude-fable-5", "claude-mythos-5"],
-    input: 10,
-    cacheRead: 1,
-    cacheWrite: 12.5,
-    output: 50
-  },
-  {
-    patterns: [
-      "claude-opus-5",
-      "claude-opus-4-8",
-      "claude-opus-4-7",
-      "claude-opus-4-6",
-      "claude-opus-4-5"
-    ],
-    input: 5,
-    cacheRead: 0.5,
-    cacheWrite: 6.25,
-    output: 25
-  },
-  {
-    patterns: ["claude-opus-4-1", "claude-opus-4"],
-    input: 15,
-    cacheRead: 1.5,
-    cacheWrite: 18.75,
-    output: 75
-  },
-  {
-    patterns: [
-      "claude-sonnet-4-6",
-      "claude-sonnet-4-5",
-      "claude-sonnet-4"
-    ],
-    input: 3,
-    cacheRead: 0.3,
-    cacheWrite: 3.75,
-    output: 15
-  },
-  {
-    patterns: ["claude-haiku-4-5"],
-    input: 1,
-    cacheRead: 0.1,
-    cacheWrite: 1.25,
-    output: 5
-  },
-  {
-    patterns: ["claude-haiku-3-5"],
-    input: 0.8,
-    cacheRead: 0.08,
-    cacheWrite: 1,
-    output: 4
-  }
+  "$.message.usage.*",
+  "$.message.usage.cache_creation.ephemeral_5m_input_tokens",
+  "$.message.usage.cache_creation.ephemeral_1h_input_tokens"
 ];
 var HOME_DIR = process.env.TOKEN_USAGE_HOME || homedir();
 var DATA_DIR = process.env.TOKEN_USAGE_DATA_DIR || (process.platform === "win32" ? path.join(
@@ -1355,32 +3060,26 @@ function numberValue(value) {
 function normalizedModelName(value) {
   return String(value || "").trim().toLowerCase().replace(/[._\s]+/g, "-").replace(/-+/g, "-");
 }
-function openAiPrice(model) {
-  const normalized = normalizedModelName(model);
-  if (normalized === "gpt-5-6" || normalized === "gpt-5.6") {
-    return OPENAI_PRICES["gpt-5.6-sol"];
-  }
-  if (normalized === "gpt-5-6-sol") {
-    return OPENAI_PRICES["gpt-5.6-sol"];
-  }
-  if (normalized === "gpt-5-6-terra") {
-    return OPENAI_PRICES["gpt-5.6-terra"];
-  }
-  if (normalized === "gpt-5-6-luna") {
-    return OPENAI_PRICES["gpt-5.6-luna"];
-  }
-  if (normalized === "gpt-5-5" || normalized.startsWith("gpt-5-5-2026-")) {
-    return OPENAI_PRICES["gpt-5.5"];
-  }
-  return null;
+var catalogModelNames = /* @__PURE__ */ new Map();
+for (const modelName of Object.keys(generated_pricing_catalog_default.models)) {
+  catalogModelNames.set(modelName.toLowerCase(), modelName);
+  catalogModelNames.set(normalizedModelName(modelName), modelName);
 }
-function anthropicPrice(model) {
-  const normalized = normalizedModelName(model);
-  return ANTHROPIC_PRICES.find(
-    (entry) => entry.patterns.some(
-      (pattern) => normalized === pattern || normalized.startsWith(`${pattern}-`)
-    )
-  ) || null;
+for (const [alias, target] of Object.entries(generated_pricing_catalog_default.aliases || {})) {
+  catalogModelNames.set(alias.toLowerCase(), target);
+  catalogModelNames.set(normalizedModelName(alias), target);
+}
+function catalogEntryForModel(model) {
+  const value = String(model || "").trim();
+  const canonical = catalogModelNames.get(value.toLowerCase()) || catalogModelNames.get(normalizedModelName(value));
+  if (!canonical) return null;
+  const entry = generated_pricing_catalog_default.models[canonical];
+  return entry ? { canonical, ...entry } : null;
+}
+function componentCostMicros(tokens, rateMicrosPerMillion) {
+  const count = BigInt(numberValue(tokens));
+  const rate = BigInt(numberValue(rateMicrosPerMillion));
+  return Number((count * rate + 500000n) / 1000000n);
 }
 function estimateApiCost({
   provider,
@@ -1388,44 +3087,69 @@ function estimateApiCost({
   inputTokens,
   outputTokens,
   cacheReadTokens,
-  cacheWriteTokens
+  cacheWriteTokens,
+  cacheWrite5mTokens,
+  cacheWrite1hTokens
 }) {
-  const normalizedProvider = String(provider || "").toLowerCase();
   const input = numberValue(inputTokens);
   const output = numberValue(outputTokens);
   const cacheRead = Math.min(input, numberValue(cacheReadTokens));
-  const cacheWrite = Math.min(
-    Math.max(0, input - cacheRead),
-    numberValue(cacheWriteTokens)
+  const availableForWrite = Math.max(0, input - cacheRead);
+  const splitProvided = cacheWrite5mTokens !== void 0 || cacheWrite1hTokens !== void 0;
+  const requestedWrite5m = splitProvided ? numberValue(cacheWrite5mTokens) : numberValue(cacheWriteTokens);
+  const cacheWrite5m = Math.min(availableForWrite, requestedWrite5m);
+  const cacheWrite1h = Math.min(
+    Math.max(0, availableForWrite - cacheWrite5m),
+    splitProvided ? numberValue(cacheWrite1hTokens) : 0
   );
+  const cacheWrite = cacheWrite5m + cacheWrite1h;
   const uncachedInput = Math.max(0, input - cacheRead - cacheWrite);
-  let price = null;
-  let longContext = false;
-  if (normalizedProvider.includes("openai") || normalizedModelName(model).startsWith("gpt-")) {
-    price = openAiPrice(model);
-    longContext = input > OPENAI_LONG_CONTEXT_THRESHOLD;
-  } else if (normalizedProvider.includes("anthropic") || normalizedModelName(model).startsWith("claude-")) {
-    price = anthropicPrice(model);
-  }
+  const price = catalogEntryForModel(model);
   if (!price) return null;
-  const inputRate = longContext ? price.longInput : price.input;
-  const cacheReadRate = longContext ? price.longCacheRead : price.cacheRead;
-  const cacheWriteRate = longContext ? price.longCacheWrite : price.cacheWrite;
-  const outputRate = longContext ? price.longOutput : price.output;
-  if (![inputRate, cacheReadRate, cacheWriteRate, outputRate].every(Number.isFinite)) {
+  const longContext = Number.isSafeInteger(price.longContextThresholdTokens) && input > price.longContextThresholdTokens;
+  const rates = price.rates || {};
+  const inputRate = longContext && rates.longInput !== void 0 ? rates.longInput : rates.input;
+  const outputRate = longContext && rates.longOutput !== void 0 ? rates.longOutput : rates.output;
+  const cacheReadRate = longContext && rates.longCacheRead !== void 0 ? rates.longCacheRead : rates.cacheRead ?? rates.input;
+  const cacheWrite5mRate = longContext && rates.longCacheWrite5m !== void 0 ? rates.longCacheWrite5m : rates.cacheWrite5m ?? rates.input;
+  const cacheWrite1hRate = rates.cacheWrite1h ?? cacheWrite5mRate;
+  if (![
+    inputRate,
+    outputRate,
+    cacheReadRate,
+    cacheWrite5mRate,
+    cacheWrite1hRate
+  ].every(Number.isSafeInteger)) {
     return null;
   }
   return {
-    estimatedCostMicros: Math.round(
-      uncachedInput * inputRate + cacheRead * cacheReadRate + cacheWrite * cacheWriteRate + output * outputRate
-    ),
+    estimatedCostMicros: componentCostMicros(uncachedInput, inputRate) + componentCostMicros(cacheRead, cacheReadRate) + componentCostMicros(cacheWrite5m, cacheWrite5mRate) + componentCostMicros(cacheWrite1h, cacheWrite1hRate) + componentCostMicros(output, outputRate),
     currency: "USD",
     pricingVersion: PRICING_VERSION,
+    canonicalModel: price.canonical,
+    provider: price.provider || provider,
+    pricingConfidence: splitProvided || cacheWrite === 0 ? "catalog_exact" : "cache_ttl_assumed_5m",
     longContext
   };
 }
 function usageTotal(usage) {
-  return numberValue(usage.input_tokens) + numberValue(usage.output_tokens) + numberValue(usage.cache_read_input_tokens) + numberValue(usage.cache_creation_input_tokens);
+  const cacheWriteSplit = numberValue(usage["cache_creation.ephemeral_5m_input_tokens"]) + numberValue(usage["cache_creation.ephemeral_1h_input_tokens"]);
+  return numberValue(usage.input_tokens) + numberValue(usage.output_tokens) + numberValue(usage.cache_read_input_tokens) + Math.max(numberValue(usage.cache_creation_input_tokens), cacheWriteSplit);
+}
+function claudeCacheWriteUsage(usage) {
+  const total = numberValue(usage.cache_creation_input_tokens);
+  const cacheWrite5mTokens = numberValue(
+    usage["cache_creation.ephemeral_5m_input_tokens"]
+  );
+  const cacheWrite1hTokens = numberValue(
+    usage["cache_creation.ephemeral_1h_input_tokens"]
+  );
+  const splitTotal = cacheWrite5mTokens + cacheWrite1hTokens;
+  return {
+    cacheWrite5mTokens: splitTotal > 0 ? cacheWrite5mTokens : total,
+    cacheWrite1hTokens: splitTotal > 0 ? cacheWrite1hTokens : 0,
+    cacheWriteTokens: splitTotal > 0 ? splitTotal : total
+  };
 }
 function inferProvider(model, fallback = "") {
   const value = `${model} ${fallback}`.toLowerCase();
@@ -1684,7 +3408,9 @@ async function parseClaudeFile(filePath) {
       "input_tokens",
       "output_tokens",
       "cache_read_input_tokens",
-      "cache_creation_input_tokens"
+      "cache_creation_input_tokens",
+      "cache_creation.ephemeral_5m_input_tokens",
+      "cache_creation.ephemeral_1h_input_tokens"
     ]);
     if (!usage) return;
     if (typeof record["message.model"] === "string" && record["message.model"] !== "<synthetic>") {
@@ -1701,7 +3427,9 @@ async function parseClaudeFile(filePath) {
     inputTokens: 0,
     outputTokens: 0,
     cacheReadTokens: 0,
-    cacheWriteTokens: 0
+    cacheWriteTokens: 0,
+    cacheWrite5mTokens: 0,
+    cacheWrite1hTokens: 0
   };
   let estimatedCostMicros = 0;
   let pricingCalculated = true;
@@ -1710,14 +3438,19 @@ async function parseClaudeFile(filePath) {
     totals.inputTokens += numberValue(usage.input_tokens);
     totals.outputTokens += numberValue(usage.output_tokens);
     totals.cacheReadTokens += numberValue(usage.cache_read_input_tokens);
-    totals.cacheWriteTokens += numberValue(usage.cache_creation_input_tokens);
+    const cacheWrites = claudeCacheWriteUsage(usage);
+    totals.cacheWriteTokens += cacheWrites.cacheWriteTokens;
+    totals.cacheWrite5mTokens += cacheWrites.cacheWrite5mTokens;
+    totals.cacheWrite1hTokens += cacheWrites.cacheWrite1hTokens;
     const priced = estimateApiCost({
       provider: "Anthropic",
       model: message.model,
-      inputTokens: numberValue(usage.input_tokens) + numberValue(usage.cache_read_input_tokens) + numberValue(usage.cache_creation_input_tokens),
+      inputTokens: numberValue(usage.input_tokens) + numberValue(usage.cache_read_input_tokens) + cacheWrites.cacheWriteTokens,
       outputTokens: usage.output_tokens,
       cacheReadTokens: usage.cache_read_input_tokens,
-      cacheWriteTokens: usage.cache_creation_input_tokens
+      cacheWriteTokens: cacheWrites.cacheWriteTokens,
+      cacheWrite5mTokens: cacheWrites.cacheWrite5mTokens,
+      cacheWrite1hTokens: cacheWrites.cacheWrite1hTokens
     });
     if (priced) {
       estimatedCostMicros += priced.estimatedCostMicros;
@@ -1737,6 +3470,8 @@ async function parseClaudeFile(filePath) {
     outputTokens: totals.outputTokens,
     cacheReadTokens: totals.cacheReadTokens,
     cacheWriteTokens: totals.cacheWriteTokens,
+    cacheWrite5mTokens: totals.cacheWrite5mTokens,
+    cacheWrite1hTokens: totals.cacheWrite1hTokens,
     reasoningTokens: 0,
     totalTokens: inputTokens + totals.outputTokens,
     estimatedCostMicros: pricingCalculated ? estimatedCostMicros : 0,
@@ -1800,6 +3535,8 @@ function usageDelta(current, previous) {
     outputTokens,
     cacheReadTokens,
     cacheWriteTokens,
+    cacheWrite5mTokens: cacheWriteTokens,
+    cacheWrite1hTokens: 0,
     reasoningTokens: Math.max(
       0,
       current.reasoningTokens - previous.reasoningTokens
@@ -1810,22 +3547,36 @@ function usageDelta(current, previous) {
     )
   };
 }
-function dailyEventKey({ source, sessionId, date, provider, model }) {
-  return [source, sessionId, date, provider, model].join("\n");
+function dailyEventKey({ source, sessionId, date, model, pricingTier }) {
+  return [source, sessionId, date, model, pricingTier].join("\n");
 }
 function addDailyUsage(buckets, identity, timestamp, usage) {
   const date = dateInShanghai(timestamp);
   if (!date || usage.totalTokens <= 0) return;
-  const key = dailyEventKey({ ...identity, date });
+  const priced = estimateApiCost({
+    provider: identity.provider,
+    model: identity.model,
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    cacheReadTokens: usage.cacheReadTokens,
+    cacheWriteTokens: usage.cacheWriteTokens,
+    cacheWrite5mTokens: usage.cacheWrite5mTokens,
+    cacheWrite1hTokens: usage.cacheWrite1hTokens
+  });
+  const pricingTier = priced?.longContext ? "long_context" : "standard";
+  const key = dailyEventKey({ ...identity, date, pricingTier });
   const existing = buckets.get(key) || {
     ...identity,
     date,
+    pricingTier,
     startedAt: timestamp,
     endedAt: timestamp,
     inputTokens: 0,
     outputTokens: 0,
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
+    cacheWrite5mTokens: 0,
+    cacheWrite1hTokens: 0,
     reasoningTokens: 0,
     totalTokens: 0,
     estimatedCostMicros: 0,
@@ -1839,19 +3590,13 @@ function addDailyUsage(buckets, identity, timestamp, usage) {
     "outputTokens",
     "cacheReadTokens",
     "cacheWriteTokens",
+    "cacheWrite5mTokens",
+    "cacheWrite1hTokens",
     "reasoningTokens",
     "totalTokens"
   ]) {
     existing[field] += numberValue(usage[field]);
   }
-  const priced = estimateApiCost({
-    provider: identity.provider,
-    model: identity.model,
-    inputTokens: usage.inputTokens,
-    outputTokens: usage.outputTokens,
-    cacheReadTokens: usage.cacheReadTokens,
-    cacheWriteTokens: usage.cacheWriteTokens
-  });
   if (priced) {
     existing.hasPricedUsage = true;
     existing.estimatedCostMicros += priced.estimatedCostMicros;
@@ -1868,8 +3613,8 @@ function finalizeDailyEvents(buckets) {
         source: bucket.source,
         sessionId: bucket.sessionId,
         date: bucket.date,
-        provider: bucket.provider,
-        model: bucket.model
+        model: bucket.model,
+        pricingTier: bucket.pricingTier
       }),
       "utf8"
     ).digest("hex");
@@ -1878,12 +3623,15 @@ function finalizeDailyEvents(buckets) {
       provider: bucket.provider,
       source: bucket.source,
       model: bucket.model,
+      pricingTier: bucket.pricingTier,
       startedAt: bucket.startedAt,
       endedAt: bucket.endedAt,
       inputTokens: bucket.inputTokens,
       outputTokens: bucket.outputTokens,
       cacheReadTokens: bucket.cacheReadTokens,
       cacheWriteTokens: bucket.cacheWriteTokens,
+      cacheWrite5mTokens: bucket.cacheWrite5mTokens,
+      cacheWrite1hTokens: bucket.cacheWrite1hTokens,
       reasoningTokens: bucket.reasoningTokens,
       totalTokens: bucket.totalTokens,
       estimatedCostMicros: pricingCalculated ? bucket.estimatedCostMicros : 0,
@@ -1918,7 +3666,7 @@ async function readCodexUsagePoints(filePath) {
     if (record.type !== "event_msg" || record["payload.type"] !== "token_count" || typeof record.timestamp !== "string") {
       return;
     }
-    const usage = projectedUsage(
+    const cumulativeUsage = projectedUsage(
       record,
       "payload.info.total_token_usage",
       [
@@ -1930,12 +3678,25 @@ async function readCodexUsagePoints(filePath) {
         "total_tokens"
       ]
     );
-    if (!usage) return;
+    if (!cumulativeUsage) return;
+    const lastUsage = projectedUsage(
+      record,
+      "payload.info.last_token_usage",
+      [
+        "input_tokens",
+        "cached_input_tokens",
+        "cache_write_input_tokens",
+        "output_tokens",
+        "reasoning_output_tokens",
+        "total_tokens"
+      ]
+    );
     points.push({
       timestamp: record.timestamp,
       model,
       provider: inferProvider(model, modelProvider),
-      usage: normalizedUsageSnapshot(usage)
+      usage: normalizedUsageSnapshot(cumulativeUsage),
+      lastUsage: lastUsage ? normalizedUsageSnapshot(lastUsage) : null
     });
   });
   return { sessionId, points };
@@ -1954,12 +3715,15 @@ async function readClaudeUsagePoints(filePath) {
       "input_tokens",
       "output_tokens",
       "cache_read_input_tokens",
-      "cache_creation_input_tokens"
+      "cache_creation_input_tokens",
+      "cache_creation.ephemeral_5m_input_tokens",
+      "cache_creation.ephemeral_1h_input_tokens"
     ]);
     if (!usage) return;
     const model = typeof record["message.model"] === "string" && record["message.model"] !== "<synthetic>" ? record["message.model"] : "unknown";
     const cacheReadTokens = numberValue(usage.cache_read_input_tokens);
-    const cacheWriteTokens = numberValue(usage.cache_creation_input_tokens);
+    const cacheWrites = claudeCacheWriteUsage(usage);
+    const cacheWriteTokens = cacheWrites.cacheWriteTokens;
     const uncachedInputTokens = numberValue(usage.input_tokens);
     const inputTokens = uncachedInputTokens + cacheReadTokens + cacheWriteTokens;
     const outputTokens = numberValue(usage.output_tokens);
@@ -1974,6 +3738,8 @@ async function readClaudeUsagePoints(filePath) {
         outputTokens,
         cacheReadTokens,
         cacheWriteTokens,
+        cacheWrite5mTokens: cacheWrites.cacheWrite5mTokens,
+        cacheWrite1hTokens: cacheWrites.cacheWrite1hTokens,
         reasoningTokens: 0,
         totalTokens: inputTokens + outputTokens
       }
@@ -1993,14 +3759,41 @@ async function buildDailyUsageEvents({
     points.push(...parsed.points);
     codexSessions.set(parsed.sessionId, points);
   }
-  const emptyUsage = normalizedUsageSnapshot(null);
   for (const [sessionId, points] of codexSessions) {
     points.sort(
       (left, right) => Date.parse(left.timestamp) - Date.parse(right.timestamp) || left.usage.totalTokens - right.usage.totalTokens
     );
-    let previous = emptyUsage;
+    let previous = null;
+    const seenPoints = /* @__PURE__ */ new Set();
     for (const point of points) {
-      if (point.usage.totalTokens <= previous.totalTokens) continue;
+      const signature = [
+        point.timestamp,
+        point.model,
+        point.usage.inputTokens,
+        point.usage.outputTokens,
+        point.usage.cacheReadTokens,
+        point.usage.cacheWriteTokens,
+        point.usage.totalTokens,
+        point.lastUsage?.inputTokens ?? "",
+        point.lastUsage?.outputTokens ?? "",
+        point.lastUsage?.cacheReadTokens ?? "",
+        point.lastUsage?.cacheWriteTokens ?? "",
+        point.lastUsage?.totalTokens ?? ""
+      ].join("\n");
+      if (seenPoints.has(signature)) continue;
+      seenPoints.add(signature);
+      let incremental = point.lastUsage;
+      if (!incremental) {
+        if (!previous) {
+          incremental = point.usage;
+        } else if (point.usage.totalTokens > previous.totalTokens) {
+          incremental = usageDelta(point.usage, previous);
+        } else if (point.usage.totalTokens < previous.totalTokens) {
+          incremental = point.usage;
+        }
+      }
+      previous = point.usage;
+      if (!incremental || incremental.totalTokens <= 0) continue;
       addDailyUsage(
         buckets,
         {
@@ -2010,9 +3803,8 @@ async function buildDailyUsageEvents({
           model: point.model
         },
         point.timestamp,
-        usageDelta(point.usage, previous)
+        incremental
       );
-      previous = point.usage;
     }
   }
   const claudeMessages = /* @__PURE__ */ new Map();
@@ -2173,6 +3965,7 @@ async function scanUsage({ ignoreState = false } = {}) {
   if (!filesChanged) {
     return {
       events: [],
+      needsReconcile: false,
       nextFiles,
       sessions: Object.fromEntries(sessions),
       logFiles,
@@ -2187,19 +3980,15 @@ async function scanUsage({ ignoreState = false } = {}) {
   const nextSessions = /* @__PURE__ */ new Map();
   for (const event of dailyEvents) {
     const key = sessionStateKey(event);
-    const previous = sessions.get(key);
-    const merged = mergeUsageSnapshots(previous, event);
-    nextSessions.set(key, merged);
-    if (mustRebuild || usageSnapshotChanged(previous, merged)) {
+    nextSessions.set(key, event);
+    if (mustRebuild || usageSnapshotChanged(sessions.get(key), event)) {
       changedSessionKeys.add(key);
     }
   }
-  const events = Array.from(
-    changedSessionKeys,
-    (key) => nextSessions.get(key)
-  ).filter(Boolean);
   return {
-    events,
+    events: dailyEvents,
+    changedEvents: changedSessionKeys.size,
+    needsReconcile: true,
     nextFiles,
     sessions: Object.fromEntries(nextSessions),
     logFiles,
@@ -2266,35 +4055,43 @@ async function pair(args) {
   });
   console.log(`\u914D\u5BF9\u6210\u529F\uFF1A${hostname()} (${platform()}-${arch()})`);
 }
-async function uploadEvents(config, events) {
-  let accepted = 0;
-  const totalBatches = Math.ceil(events.length / UPLOAD_BATCH_SIZE);
-  for (let index = 0; index < events.length; index += UPLOAD_BATCH_SIZE) {
-    const batch = events.slice(index, index + UPLOAD_BATCH_SIZE);
-    const batchNumber = Math.floor(index / UPLOAD_BATCH_SIZE) + 1;
-    const data = await fetchJson(
-      UPLOAD_URL,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${config.deviceToken}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({ events: batch })
-      },
-      {
-        timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
-        // An aborted HTTP request may still be finishing on the server.
-        // The next scheduled run safely retries snapshots without overlap.
-        attempts: 1
-      }
-    );
-    accepted += numberValue(data.accepted);
-    console.log(
-      `\u4E0A\u4F20\u8FDB\u5EA6\uFF1A${batchNumber}/${totalBatches} \u6279\uFF0C\u670D\u52A1\u7AEF\u5DF2\u786E\u8BA4 ${accepted} \u6761\u65E5\u8BB0\u5F55`
+async function reconcileEvents(config, events) {
+  const serializedEvents = JSON.stringify(events);
+  const manifestHash = createHash("sha256").update(serializedEvents, "utf8").digest("hex");
+  const requestBody = JSON.stringify({
+    manifest: {
+      schemaVersion: 1,
+      eventCount: events.length,
+      sha256: manifestHash,
+      collectorVersion: VERSION,
+      pricingVersion: PRICING_VERSION
+    },
+    events
+  });
+  if (Buffer.byteLength(requestBody) > 900 * 1024) {
+    throw new Error(
+      "\u672C\u673A\u65E5\u8BB0\u5F55\u8D85\u8FC7\u5B89\u5168\u540C\u6B65\u4E0A\u9650\uFF0C\u8BF7\u5347\u7EA7\u91C7\u96C6\u5668\u540E\u91CD\u8BD5"
     );
   }
-  return accepted;
+  const data = await fetchJson(
+    RECONCILE_URL,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.deviceToken}`,
+        "Content-Type": "application/json"
+      },
+      body: requestBody
+    },
+    {
+      timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
+      attempts: 1
+    }
+  );
+  console.log(
+    `\u6743\u5A01\u6821\u6B63\u5B8C\u6210\uFF1A\u4FDD\u7559 ${numberValue(data.accepted)} \u6761\uFF0C\u6E05\u7406 ${numberValue(data.deleted)} \u6761\u65E7\u8BB0\u5F55\uFF0C\u91CD\u5EFA ${numberValue(data.affectedDates)} \u5929`
+  );
+  return data;
 }
 async function runOnce() {
   const config = await readJson(CONFIG_PATH, null);
@@ -2304,8 +4101,11 @@ async function runOnce() {
   const scan = await scanUsage();
   const startedAt = (/* @__PURE__ */ new Date()).toISOString();
   let accepted = 0;
-  if (scan.events.length > 0) {
-    accepted = await uploadEvents(config, scan.events);
+  let deleted = 0;
+  if (scan.needsReconcile) {
+    const result = await reconcileEvents(config, scan.events);
+    accepted = numberValue(result.accepted);
+    deleted = numberValue(result.deleted);
   }
   await writePrivateJson(STATE_PATH, {
     files: scan.nextFiles,
@@ -2319,10 +4119,11 @@ async function runOnce() {
     startedAt,
     completedAt: (/* @__PURE__ */ new Date()).toISOString(),
     scannedChanges: scan.events.length,
-    accepted
+    accepted,
+    deleted
   });
   console.log(
-    scan.events.length === 0 ? "\u540C\u6B65\u5B8C\u6210\uFF1A\u6CA1\u6709\u53D1\u73B0\u65B0\u589E\u6216\u53D8\u5316\u7684\u4F1A\u8BDD" : `\u540C\u6B65\u5B8C\u6210\uFF1A\u5DF2\u5904\u7406 ${accepted} \u6761\u65E5\u8BB0\u5F55`
+    !scan.needsReconcile ? "\u540C\u6B65\u5B8C\u6210\uFF1A\u6CA1\u6709\u53D1\u73B0\u65B0\u589E\u6216\u53D8\u5316\u7684\u4F1A\u8BDD" : `\u540C\u6B65\u5B8C\u6210\uFF1A\u5DF2\u6821\u6B63 ${accepted} \u6761\u65E5\u8BB0\u5F55`
   );
 }
 async function preview() {

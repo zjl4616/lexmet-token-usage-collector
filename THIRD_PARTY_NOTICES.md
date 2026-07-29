@@ -17,3 +17,13 @@ That component remains available under the MIT License.
 - License: MIT
 
 esbuild is a development dependency used to create the bundled release file.
+
+## model-price-repo and LiteLLM pricing data
+
+- model-price-repo: <https://github.com/Wei-Shaw/model-price-repo>
+- LiteLLM: <https://github.com/BerriAI/litellm>
+- License: MIT
+
+The bundled catalog contains normalized public model pricing metadata derived
+from model-price-repo and LiteLLM. The collector does not connect to either
+project at runtime.

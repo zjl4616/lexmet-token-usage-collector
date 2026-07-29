@@ -16,17 +16,20 @@ import { createHash, randomUUID } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { JSONParser, TokenType } from "@streamparser/json";
+import pricingCatalog from "./generated-pricing-catalog.mjs";
 
-const VERSION = "0.3.5";
-export const PRICING_VERSION = "2026-07-28.api-standard.v1";
-const STATE_VERSION = 3;
+const VERSION = "0.3.6";
+export const PRICING_VERSION = pricingCatalog.catalogVersion;
+const STATE_VERSION = 5;
 const PAIR_URL =
   "https://api.lexmet.com/api/token/v1/devices/pair";
 const UPLOAD_URL =
   "https://api.lexmet.com/api/token/v1/usage-events/batch";
-const ALLOWED_NETWORK_URLS = new Set([PAIR_URL, UPLOAD_URL]);
+const RECONCILE_URL =
+  "https://api.lexmet.com/api/token/v1/usage-events/reconcile";
+const ALLOWED_NETWORK_URLS = new Set([PAIR_URL, UPLOAD_URL, RECONCILE_URL]);
 const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
-const UPLOAD_REQUEST_TIMEOUT_MS = 45_000;
+const UPLOAD_REQUEST_TIMEOUT_MS = 120_000;
 const UPLOAD_BATCH_SIZE = 10;
 const MAX_JSONL_RECORD_BYTES = 8 * 1024 * 1024;
 const MAX_JSON_DEPTH = 64;
@@ -50,103 +53,8 @@ const CLAUDE_PROJECTION_PATHS = [
   "$.message.id",
   "$.message.model",
   "$.message.usage.*",
-];
-const OPENAI_LONG_CONTEXT_THRESHOLD = 272_000;
-const OPENAI_PRICES = {
-  "gpt-5.6-sol": {
-    input: 5,
-    cacheRead: 0.5,
-    cacheWrite: 6.25,
-    output: 30,
-    longInput: 10,
-    longCacheRead: 1,
-    longCacheWrite: 12.5,
-    longOutput: 45,
-  },
-  "gpt-5.6-terra": {
-    input: 2.5,
-    cacheRead: 0.25,
-    cacheWrite: 3.125,
-    output: 15,
-    longInput: 5,
-    longCacheRead: 0.5,
-    longCacheWrite: 6.25,
-    longOutput: 22.5,
-  },
-  "gpt-5.6-luna": {
-    input: 1,
-    cacheRead: 0.1,
-    cacheWrite: 1.25,
-    output: 6,
-    longInput: 2,
-    longCacheRead: 0.2,
-    longCacheWrite: 2.5,
-    longOutput: 9,
-  },
-  "gpt-5.5": {
-    input: 5,
-    cacheRead: 0.5,
-    cacheWrite: 5,
-    output: 30,
-    longInput: 10,
-    longCacheRead: 1,
-    longCacheWrite: 10,
-    longOutput: 45,
-  },
-};
-const ANTHROPIC_PRICES = [
-  {
-    patterns: ["claude-fable-5", "claude-mythos-5"],
-    input: 10,
-    cacheRead: 1,
-    cacheWrite: 12.5,
-    output: 50,
-  },
-  {
-    patterns: [
-      "claude-opus-5",
-      "claude-opus-4-8",
-      "claude-opus-4-7",
-      "claude-opus-4-6",
-      "claude-opus-4-5",
-    ],
-    input: 5,
-    cacheRead: 0.5,
-    cacheWrite: 6.25,
-    output: 25,
-  },
-  {
-    patterns: ["claude-opus-4-1", "claude-opus-4"],
-    input: 15,
-    cacheRead: 1.5,
-    cacheWrite: 18.75,
-    output: 75,
-  },
-  {
-    patterns: [
-      "claude-sonnet-4-6",
-      "claude-sonnet-4-5",
-      "claude-sonnet-4",
-    ],
-    input: 3,
-    cacheRead: 0.3,
-    cacheWrite: 3.75,
-    output: 15,
-  },
-  {
-    patterns: ["claude-haiku-4-5"],
-    input: 1,
-    cacheRead: 0.1,
-    cacheWrite: 1.25,
-    output: 5,
-  },
-  {
-    patterns: ["claude-haiku-3-5"],
-    input: 0.8,
-    cacheRead: 0.08,
-    cacheWrite: 1,
-    output: 4,
-  },
+  "$.message.usage.cache_creation.ephemeral_5m_input_tokens",
+  "$.message.usage.cache_creation.ephemeral_1h_input_tokens",
 ];
 const HOME_DIR = process.env.TOKEN_USAGE_HOME || homedir();
 const DATA_DIR =
@@ -180,36 +88,30 @@ function normalizedModelName(value) {
     .replace(/-+/g, "-");
 }
 
-function openAiPrice(model) {
-  const normalized = normalizedModelName(model);
-  if (normalized === "gpt-5-6" || normalized === "gpt-5.6") {
-    return OPENAI_PRICES["gpt-5.6-sol"];
-  }
-  if (normalized === "gpt-5-6-sol") {
-    return OPENAI_PRICES["gpt-5.6-sol"];
-  }
-  if (normalized === "gpt-5-6-terra") {
-    return OPENAI_PRICES["gpt-5.6-terra"];
-  }
-  if (normalized === "gpt-5-6-luna") {
-    return OPENAI_PRICES["gpt-5.6-luna"];
-  }
-  if (normalized === "gpt-5-5" || normalized.startsWith("gpt-5-5-2026-")) {
-    return OPENAI_PRICES["gpt-5.5"];
-  }
-  return null;
+const catalogModelNames = new Map();
+for (const modelName of Object.keys(pricingCatalog.models)) {
+  catalogModelNames.set(modelName.toLowerCase(), modelName);
+  catalogModelNames.set(normalizedModelName(modelName), modelName);
+}
+for (const [alias, target] of Object.entries(pricingCatalog.aliases || {})) {
+  catalogModelNames.set(alias.toLowerCase(), target);
+  catalogModelNames.set(normalizedModelName(alias), target);
 }
 
-function anthropicPrice(model) {
-  const normalized = normalizedModelName(model);
-  return (
-    ANTHROPIC_PRICES.find((entry) =>
-      entry.patterns.some(
-        (pattern) =>
-          normalized === pattern || normalized.startsWith(`${pattern}-`),
-      ),
-    ) || null
-  );
+function catalogEntryForModel(model) {
+  const value = String(model || "").trim();
+  const canonical =
+    catalogModelNames.get(value.toLowerCase()) ||
+    catalogModelNames.get(normalizedModelName(value));
+  if (!canonical) return null;
+  const entry = pricingCatalog.models[canonical];
+  return entry ? { canonical, ...entry } : null;
+}
+
+function componentCostMicros(tokens, rateMicrosPerMillion) {
+  const count = BigInt(numberValue(tokens));
+  const rate = BigInt(numberValue(rateMicrosPerMillion));
+  return Number((count * rate + 500_000n) / 1_000_000n);
 }
 
 export function estimateApiCost({
@@ -219,67 +121,106 @@ export function estimateApiCost({
   outputTokens,
   cacheReadTokens,
   cacheWriteTokens,
+  cacheWrite5mTokens,
+  cacheWrite1hTokens,
 }) {
-  const normalizedProvider = String(provider || "").toLowerCase();
   const input = numberValue(inputTokens);
   const output = numberValue(outputTokens);
   const cacheRead = Math.min(input, numberValue(cacheReadTokens));
-  const cacheWrite = Math.min(
-    Math.max(0, input - cacheRead),
-    numberValue(cacheWriteTokens),
+  const availableForWrite = Math.max(0, input - cacheRead);
+  const splitProvided =
+    cacheWrite5mTokens !== undefined || cacheWrite1hTokens !== undefined;
+  const requestedWrite5m = splitProvided
+    ? numberValue(cacheWrite5mTokens)
+    : numberValue(cacheWriteTokens);
+  const cacheWrite5m = Math.min(availableForWrite, requestedWrite5m);
+  const cacheWrite1h = Math.min(
+    Math.max(0, availableForWrite - cacheWrite5m),
+    splitProvided ? numberValue(cacheWrite1hTokens) : 0,
   );
+  const cacheWrite = cacheWrite5m + cacheWrite1h;
   const uncachedInput = Math.max(0, input - cacheRead - cacheWrite);
-
-  let price = null;
-  let longContext = false;
-  if (
-    normalizedProvider.includes("openai") ||
-    normalizedModelName(model).startsWith("gpt-")
-  ) {
-    price = openAiPrice(model);
-    longContext = input > OPENAI_LONG_CONTEXT_THRESHOLD;
-  } else if (
-    normalizedProvider.includes("anthropic") ||
-    normalizedModelName(model).startsWith("claude-")
-  ) {
-    price = anthropicPrice(model);
-  }
+  const price = catalogEntryForModel(model);
   if (!price) return null;
-
-  const inputRate = longContext ? price.longInput : price.input;
-  const cacheReadRate = longContext
-    ? price.longCacheRead
-    : price.cacheRead;
-  const cacheWriteRate = longContext
-    ? price.longCacheWrite
-    : price.cacheWrite;
-  const outputRate = longContext ? price.longOutput : price.output;
+  const longContext =
+    Number.isSafeInteger(price.longContextThresholdTokens) &&
+    input > price.longContextThresholdTokens;
+  const rates = price.rates || {};
+  const inputRate = longContext && rates.longInput !== undefined
+    ? rates.longInput
+    : rates.input;
+  const outputRate = longContext && rates.longOutput !== undefined
+    ? rates.longOutput
+    : rates.output;
+  const cacheReadRate =
+    longContext && rates.longCacheRead !== undefined
+      ? rates.longCacheRead
+      : rates.cacheRead ?? rates.input;
+  const cacheWrite5mRate =
+    longContext && rates.longCacheWrite5m !== undefined
+      ? rates.longCacheWrite5m
+      : rates.cacheWrite5m ?? rates.input;
+  const cacheWrite1hRate =
+    rates.cacheWrite1h ?? cacheWrite5mRate;
   if (
-    ![inputRate, cacheReadRate, cacheWriteRate, outputRate].every(Number.isFinite)
+    ![
+      inputRate,
+      outputRate,
+      cacheReadRate,
+      cacheWrite5mRate,
+      cacheWrite1hRate,
+    ].every(Number.isSafeInteger)
   ) {
     return null;
   }
 
   return {
-    estimatedCostMicros: Math.round(
-      uncachedInput * inputRate +
-        cacheRead * cacheReadRate +
-        cacheWrite * cacheWriteRate +
-        output * outputRate,
-    ),
+    estimatedCostMicros:
+      componentCostMicros(uncachedInput, inputRate) +
+      componentCostMicros(cacheRead, cacheReadRate) +
+      componentCostMicros(cacheWrite5m, cacheWrite5mRate) +
+      componentCostMicros(cacheWrite1h, cacheWrite1hRate) +
+      componentCostMicros(output, outputRate),
     currency: "USD",
     pricingVersion: PRICING_VERSION,
+    canonicalModel: price.canonical,
+    provider: price.provider || provider,
+    pricingConfidence:
+      splitProvided || cacheWrite === 0
+        ? "catalog_exact"
+        : "cache_ttl_assumed_5m",
     longContext,
   };
 }
 
 function usageTotal(usage) {
+  const cacheWriteSplit =
+    numberValue(usage["cache_creation.ephemeral_5m_input_tokens"]) +
+    numberValue(usage["cache_creation.ephemeral_1h_input_tokens"]);
   return (
     numberValue(usage.input_tokens) +
     numberValue(usage.output_tokens) +
     numberValue(usage.cache_read_input_tokens) +
-    numberValue(usage.cache_creation_input_tokens)
+    Math.max(numberValue(usage.cache_creation_input_tokens), cacheWriteSplit)
   );
+}
+
+function claudeCacheWriteUsage(usage) {
+  const total = numberValue(usage.cache_creation_input_tokens);
+  const cacheWrite5mTokens = numberValue(
+    usage["cache_creation.ephemeral_5m_input_tokens"],
+  );
+  const cacheWrite1hTokens = numberValue(
+    usage["cache_creation.ephemeral_1h_input_tokens"],
+  );
+  const splitTotal = cacheWrite5mTokens + cacheWrite1hTokens;
+  return {
+    cacheWrite5mTokens:
+      splitTotal > 0 ? cacheWrite5mTokens : total,
+    cacheWrite1hTokens:
+      splitTotal > 0 ? cacheWrite1hTokens : 0,
+    cacheWriteTokens: splitTotal > 0 ? splitTotal : total,
+  };
 }
 
 function inferProvider(model, fallback = "") {
@@ -588,6 +529,8 @@ export async function parseClaudeFile(filePath) {
       "output_tokens",
       "cache_read_input_tokens",
       "cache_creation_input_tokens",
+      "cache_creation.ephemeral_5m_input_tokens",
+      "cache_creation.ephemeral_1h_input_tokens",
     ]);
     if (!usage) return;
     if (
@@ -612,6 +555,8 @@ export async function parseClaudeFile(filePath) {
     outputTokens: 0,
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
+    cacheWrite5mTokens: 0,
+    cacheWrite1hTokens: 0,
   };
   let estimatedCostMicros = 0;
   let pricingCalculated = true;
@@ -620,17 +565,22 @@ export async function parseClaudeFile(filePath) {
     totals.inputTokens += numberValue(usage.input_tokens);
     totals.outputTokens += numberValue(usage.output_tokens);
     totals.cacheReadTokens += numberValue(usage.cache_read_input_tokens);
-    totals.cacheWriteTokens += numberValue(usage.cache_creation_input_tokens);
+    const cacheWrites = claudeCacheWriteUsage(usage);
+    totals.cacheWriteTokens += cacheWrites.cacheWriteTokens;
+    totals.cacheWrite5mTokens += cacheWrites.cacheWrite5mTokens;
+    totals.cacheWrite1hTokens += cacheWrites.cacheWrite1hTokens;
     const priced = estimateApiCost({
       provider: "Anthropic",
       model: message.model,
       inputTokens:
         numberValue(usage.input_tokens) +
         numberValue(usage.cache_read_input_tokens) +
-        numberValue(usage.cache_creation_input_tokens),
+        cacheWrites.cacheWriteTokens,
       outputTokens: usage.output_tokens,
       cacheReadTokens: usage.cache_read_input_tokens,
-      cacheWriteTokens: usage.cache_creation_input_tokens,
+      cacheWriteTokens: cacheWrites.cacheWriteTokens,
+      cacheWrite5mTokens: cacheWrites.cacheWrite5mTokens,
+      cacheWrite1hTokens: cacheWrites.cacheWrite1hTokens,
     });
     if (priced) {
       estimatedCostMicros += priced.estimatedCostMicros;
@@ -651,6 +601,8 @@ export async function parseClaudeFile(filePath) {
     outputTokens: totals.outputTokens,
     cacheReadTokens: totals.cacheReadTokens,
     cacheWriteTokens: totals.cacheWriteTokens,
+    cacheWrite5mTokens: totals.cacheWrite5mTokens,
+    cacheWrite1hTokens: totals.cacheWrite1hTokens,
     reasoningTokens: 0,
     totalTokens: inputTokens + totals.outputTokens,
     estimatedCostMicros: pricingCalculated ? estimatedCostMicros : 0,
@@ -719,6 +671,8 @@ function usageDelta(current, previous) {
     outputTokens,
     cacheReadTokens,
     cacheWriteTokens,
+    cacheWrite5mTokens: cacheWriteTokens,
+    cacheWrite1hTokens: 0,
     reasoningTokens: Math.max(
       0,
       current.reasoningTokens - previous.reasoningTokens,
@@ -730,23 +684,37 @@ function usageDelta(current, previous) {
   };
 }
 
-function dailyEventKey({ source, sessionId, date, provider, model }) {
-  return [source, sessionId, date, provider, model].join("\n");
+function dailyEventKey({ source, sessionId, date, model, pricingTier }) {
+  return [source, sessionId, date, model, pricingTier].join("\n");
 }
 
 function addDailyUsage(buckets, identity, timestamp, usage) {
   const date = dateInShanghai(timestamp);
   if (!date || usage.totalTokens <= 0) return;
-  const key = dailyEventKey({ ...identity, date });
+  const priced = estimateApiCost({
+    provider: identity.provider,
+    model: identity.model,
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    cacheReadTokens: usage.cacheReadTokens,
+    cacheWriteTokens: usage.cacheWriteTokens,
+    cacheWrite5mTokens: usage.cacheWrite5mTokens,
+    cacheWrite1hTokens: usage.cacheWrite1hTokens,
+  });
+  const pricingTier = priced?.longContext ? "long_context" : "standard";
+  const key = dailyEventKey({ ...identity, date, pricingTier });
   const existing = buckets.get(key) || {
     ...identity,
     date,
+    pricingTier,
     startedAt: timestamp,
     endedAt: timestamp,
     inputTokens: 0,
     outputTokens: 0,
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
+    cacheWrite5mTokens: 0,
+    cacheWrite1hTokens: 0,
     reasoningTokens: 0,
     totalTokens: 0,
     estimatedCostMicros: 0,
@@ -760,19 +728,13 @@ function addDailyUsage(buckets, identity, timestamp, usage) {
     "outputTokens",
     "cacheReadTokens",
     "cacheWriteTokens",
+    "cacheWrite5mTokens",
+    "cacheWrite1hTokens",
     "reasoningTokens",
     "totalTokens",
   ]) {
     existing[field] += numberValue(usage[field]);
   }
-  const priced = estimateApiCost({
-    provider: identity.provider,
-    model: identity.model,
-    inputTokens: usage.inputTokens,
-    outputTokens: usage.outputTokens,
-    cacheReadTokens: usage.cacheReadTokens,
-    cacheWriteTokens: usage.cacheWriteTokens,
-  });
   if (priced) {
     existing.hasPricedUsage = true;
     existing.estimatedCostMicros += priced.estimatedCostMicros;
@@ -793,8 +755,8 @@ function finalizeDailyEvents(buckets) {
             source: bucket.source,
             sessionId: bucket.sessionId,
             date: bucket.date,
-            provider: bucket.provider,
             model: bucket.model,
+            pricingTier: bucket.pricingTier,
           }),
           "utf8",
         )
@@ -804,12 +766,15 @@ function finalizeDailyEvents(buckets) {
         provider: bucket.provider,
         source: bucket.source,
         model: bucket.model,
+        pricingTier: bucket.pricingTier,
         startedAt: bucket.startedAt,
         endedAt: bucket.endedAt,
         inputTokens: bucket.inputTokens,
         outputTokens: bucket.outputTokens,
         cacheReadTokens: bucket.cacheReadTokens,
         cacheWriteTokens: bucket.cacheWriteTokens,
+        cacheWrite5mTokens: bucket.cacheWrite5mTokens,
+        cacheWrite1hTokens: bucket.cacheWrite1hTokens,
         reasoningTokens: bucket.reasoningTokens,
         totalTokens: bucket.totalTokens,
         estimatedCostMicros: pricingCalculated
@@ -860,7 +825,7 @@ async function readCodexUsagePoints(filePath) {
     ) {
       return;
     }
-    const usage = projectedUsage(
+    const cumulativeUsage = projectedUsage(
       record,
       "payload.info.total_token_usage",
       [
@@ -872,12 +837,25 @@ async function readCodexUsagePoints(filePath) {
         "total_tokens",
       ],
     );
-    if (!usage) return;
+    if (!cumulativeUsage) return;
+    const lastUsage = projectedUsage(
+      record,
+      "payload.info.last_token_usage",
+      [
+        "input_tokens",
+        "cached_input_tokens",
+        "cache_write_input_tokens",
+        "output_tokens",
+        "reasoning_output_tokens",
+        "total_tokens",
+      ],
+    );
     points.push({
       timestamp: record.timestamp,
       model,
       provider: inferProvider(model, modelProvider),
-      usage: normalizedUsageSnapshot(usage),
+      usage: normalizedUsageSnapshot(cumulativeUsage),
+      lastUsage: lastUsage ? normalizedUsageSnapshot(lastUsage) : null,
     });
   });
   return { sessionId, points };
@@ -901,6 +879,8 @@ async function readClaudeUsagePoints(filePath) {
       "output_tokens",
       "cache_read_input_tokens",
       "cache_creation_input_tokens",
+      "cache_creation.ephemeral_5m_input_tokens",
+      "cache_creation.ephemeral_1h_input_tokens",
     ]);
     if (!usage) return;
     const model =
@@ -909,7 +889,8 @@ async function readClaudeUsagePoints(filePath) {
         ? record["message.model"]
         : "unknown";
     const cacheReadTokens = numberValue(usage.cache_read_input_tokens);
-    const cacheWriteTokens = numberValue(usage.cache_creation_input_tokens);
+    const cacheWrites = claudeCacheWriteUsage(usage);
+    const cacheWriteTokens = cacheWrites.cacheWriteTokens;
     const uncachedInputTokens = numberValue(usage.input_tokens);
     const inputTokens =
       uncachedInputTokens + cacheReadTokens + cacheWriteTokens;
@@ -929,6 +910,8 @@ async function readClaudeUsagePoints(filePath) {
         outputTokens,
         cacheReadTokens,
         cacheWriteTokens,
+        cacheWrite5mTokens: cacheWrites.cacheWrite5mTokens,
+        cacheWrite1hTokens: cacheWrites.cacheWrite1hTokens,
         reasoningTokens: 0,
         totalTokens: inputTokens + outputTokens,
       },
@@ -950,16 +933,46 @@ export async function buildDailyUsageEvents({
     codexSessions.set(parsed.sessionId, points);
   }
 
-  const emptyUsage = normalizedUsageSnapshot(null);
   for (const [sessionId, points] of codexSessions) {
     points.sort(
       (left, right) =>
         Date.parse(left.timestamp) - Date.parse(right.timestamp) ||
         left.usage.totalTokens - right.usage.totalTokens,
     );
-    let previous = emptyUsage;
+    let previous = null;
+    const seenPoints = new Set();
     for (const point of points) {
-      if (point.usage.totalTokens <= previous.totalTokens) continue;
+      const signature = [
+        point.timestamp,
+        point.model,
+        point.usage.inputTokens,
+        point.usage.outputTokens,
+        point.usage.cacheReadTokens,
+        point.usage.cacheWriteTokens,
+        point.usage.totalTokens,
+        point.lastUsage?.inputTokens ?? "",
+        point.lastUsage?.outputTokens ?? "",
+        point.lastUsage?.cacheReadTokens ?? "",
+        point.lastUsage?.cacheWriteTokens ?? "",
+        point.lastUsage?.totalTokens ?? "",
+      ].join("\n");
+      if (seenPoints.has(signature)) continue;
+      seenPoints.add(signature);
+
+      let incremental = point.lastUsage;
+      if (!incremental) {
+        if (!previous) {
+          incremental = point.usage;
+        } else if (point.usage.totalTokens > previous.totalTokens) {
+          incremental = usageDelta(point.usage, previous);
+        } else if (point.usage.totalTokens < previous.totalTokens) {
+          // Older Codex logs may omit last_token_usage. A lower cumulative
+          // snapshot after a later timestamp is a counter reset, not a duplicate.
+          incremental = point.usage;
+        }
+      }
+      previous = point.usage;
+      if (!incremental || incremental.totalTokens <= 0) continue;
       addDailyUsage(
         buckets,
         {
@@ -969,9 +982,8 @@ export async function buildDailyUsageEvents({
           model: point.model,
         },
         point.timestamp,
-        usageDelta(point.usage, previous),
+        incremental,
       );
-      previous = point.usage;
     }
   }
 
@@ -1175,6 +1187,7 @@ async function scanUsage({ ignoreState = false } = {}) {
   if (!filesChanged) {
     return {
       events: [],
+      needsReconcile: false,
       nextFiles,
       sessions: Object.fromEntries(sessions),
       logFiles,
@@ -1190,19 +1203,15 @@ async function scanUsage({ ignoreState = false } = {}) {
   const nextSessions = new Map();
   for (const event of dailyEvents) {
     const key = sessionStateKey(event);
-    const previous = sessions.get(key);
-    const merged = mergeUsageSnapshots(previous, event);
-    nextSessions.set(key, merged);
-    if (mustRebuild || usageSnapshotChanged(previous, merged)) {
+    nextSessions.set(key, event);
+    if (mustRebuild || usageSnapshotChanged(sessions.get(key), event)) {
       changedSessionKeys.add(key);
     }
   }
-  const events = Array.from(
-    changedSessionKeys,
-    (key) => nextSessions.get(key),
-  ).filter(Boolean);
   return {
-    events,
+    events: dailyEvents,
+    changedEvents: changedSessionKeys.size,
+    needsReconcile: true,
     nextFiles,
     sessions: Object.fromEntries(nextSessions),
     logFiles,
@@ -1312,6 +1321,47 @@ async function uploadEvents(config, events) {
   return accepted;
 }
 
+async function reconcileEvents(config, events) {
+  const serializedEvents = JSON.stringify(events);
+  const manifestHash = createHash("sha256")
+    .update(serializedEvents, "utf8")
+    .digest("hex");
+  const requestBody = JSON.stringify({
+    manifest: {
+      schemaVersion: 1,
+      eventCount: events.length,
+      sha256: manifestHash,
+      collectorVersion: VERSION,
+      pricingVersion: PRICING_VERSION,
+    },
+    events,
+  });
+  if (Buffer.byteLength(requestBody) > 900 * 1024) {
+    throw new Error(
+      "本机日记录超过安全同步上限，请升级采集器后重试",
+    );
+  }
+  const data = await fetchJson(
+    RECONCILE_URL,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.deviceToken}`,
+        "Content-Type": "application/json",
+      },
+      body: requestBody,
+    },
+    {
+      timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
+      attempts: 1,
+    },
+  );
+  console.log(
+    `权威校正完成：保留 ${numberValue(data.accepted)} 条，清理 ${numberValue(data.deleted)} 条旧记录，重建 ${numberValue(data.affectedDates)} 天`,
+  );
+  return data;
+}
+
 async function runOnce() {
   const config = await readJson(CONFIG_PATH, null);
   if (!config?.deviceToken) {
@@ -1320,8 +1370,11 @@ async function runOnce() {
   const scan = await scanUsage();
   const startedAt = new Date().toISOString();
   let accepted = 0;
-  if (scan.events.length > 0) {
-    accepted = await uploadEvents(config, scan.events);
+  let deleted = 0;
+  if (scan.needsReconcile) {
+    const result = await reconcileEvents(config, scan.events);
+    accepted = numberValue(result.accepted);
+    deleted = numberValue(result.deleted);
   }
   await writePrivateJson(STATE_PATH, {
     files: scan.nextFiles,
@@ -1336,11 +1389,12 @@ async function runOnce() {
     completedAt: new Date().toISOString(),
     scannedChanges: scan.events.length,
     accepted,
+    deleted,
   });
   console.log(
-    scan.events.length === 0
+    !scan.needsReconcile
       ? "同步完成：没有发现新增或变化的会话"
-      : `同步完成：已处理 ${accepted} 条日记录`,
+      : `同步完成：已校正 ${accepted} 条日记录`,
   );
 }
 

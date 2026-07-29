@@ -27,9 +27,11 @@
 - `startedAt`、`endedAt`
 - `inputTokens`、`outputTokens`
 - `cacheReadTokens`、`cacheWriteTokens`
+- `cacheWrite5mTokens`、`cacheWrite1hTokens`
 - `reasoningTokens`、`totalTokens`
 - `estimatedCostMicros`、`currency`、`pricingVersion`
 - `confidence`、`collectorVersion`
+- 完整清单的事件数量与 SHA-256
 
 ## 明确不上传
 

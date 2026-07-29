@@ -46,7 +46,7 @@ test("collector merges resumed files into one monotonic session snapshot", () =>
   assert.equal(merged.totalTokens, 2000);
   assert.equal(merged.startedAt, earlier.startedAt);
   assert.equal(merged.endedAt, staleSplit.endedAt);
-  assert.equal(merged.collectorVersion, "0.3.5");
+  assert.equal(merged.collectorVersion, "0.3.6");
 });
 
 test("OpenAI pricing separates cached input and applies long-context rates", () => {
@@ -341,6 +341,123 @@ test("daily builder deduplicates repeated Codex log rolls", async () => {
   assert.equal(events[0].totalTokens, 1500);
 });
 
+test("daily builder trusts distinct last_token_usage records when cumulative counters pause", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "token-daily-last-"));
+  const filePath = path.join(directory, "session.jsonl");
+  await writeFile(
+    filePath,
+    [
+      JSON.stringify({
+        timestamp: "2026-07-17T13:00:00.000Z",
+        type: "session_meta",
+        payload: { id: "session-paused-counter", model_provider: "openai" },
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-17T13:00:01.000Z",
+        type: "turn_context",
+        payload: { model: "gpt-5.6-sol" },
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-17T13:01:00.000Z",
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: {
+              input_tokens: 900,
+              output_tokens: 100,
+              total_tokens: 1000,
+            },
+            last_token_usage: {
+              input_tokens: 900,
+              output_tokens: 100,
+              total_tokens: 1000,
+            },
+          },
+        },
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-17T13:02:00.000Z",
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: {
+              input_tokens: 900,
+              output_tokens: 100,
+              total_tokens: 1000,
+            },
+            last_token_usage: {
+              input_tokens: 180,
+              output_tokens: 20,
+              total_tokens: 200,
+            },
+          },
+        },
+      }),
+    ].join("\n"),
+  );
+
+  const events = await buildDailyUsageEvents({ codexFiles: [filePath] });
+  assert.equal(events.length, 1);
+  assert.equal(events[0].totalTokens, 1200);
+  assert.equal(events[0].inputTokens, 1080);
+  assert.equal(events[0].outputTokens, 120);
+});
+
+test("daily builder keeps standard and long-context requests in separate pricing tiers", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "token-daily-tier-"));
+  const filePath = path.join(directory, "session.jsonl");
+  const usageRow = (timestamp, inputTokens, outputTokens) =>
+    JSON.stringify({
+      timestamp,
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: {
+          total_token_usage: {
+            input_tokens: inputTokens,
+            output_tokens: outputTokens,
+            total_tokens: inputTokens + outputTokens,
+          },
+          last_token_usage: {
+            input_tokens: inputTokens,
+            output_tokens: outputTokens,
+            total_tokens: inputTokens + outputTokens,
+          },
+        },
+      },
+    });
+  await writeFile(
+    filePath,
+    [
+      JSON.stringify({
+        timestamp: "2026-07-17T13:00:00.000Z",
+        type: "session_meta",
+        payload: { id: "session-pricing-tier", model_provider: "openai" },
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-17T13:00:01.000Z",
+        type: "turn_context",
+        payload: { model: "gpt-5.6-terra" },
+      }),
+      usageRow("2026-07-17T13:01:00.000Z", 100_000, 10_000),
+      usageRow("2026-07-17T13:02:00.000Z", 300_000, 10_000),
+    ].join("\n"),
+  );
+
+  const events = await buildDailyUsageEvents({ codexFiles: [filePath] });
+  assert.equal(events.length, 2);
+  assert.deepEqual(
+    events.map((event) => event.pricingTier).sort(),
+    ["long_context", "standard"],
+  );
+  assert.equal(
+    events.reduce((sum, event) => sum + event.estimatedCostMicros, 0),
+    400_000 + 1_725_000,
+  );
+});
+
 test("daily builder deduplicates Claude messages across files", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "token-daily-claude-"));
   const firstPath = path.join(directory, "first.jsonl");
@@ -389,4 +506,38 @@ test("daily builder deduplicates Claude messages across files", async () => {
   });
   assert.equal(events.length, 1);
   assert.equal(events[0].totalTokens, 910);
+});
+
+test("Claude cache writes preserve five-minute and one-hour TTL buckets", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "token-claude-ttl-"));
+  const filePath = path.join(directory, "session.jsonl");
+  await writeFile(
+    filePath,
+    JSON.stringify({
+      timestamp: "2026-07-28T03:00:00.000Z",
+      type: "assistant",
+      sessionId: "claude-ttl-session",
+      message: {
+        id: "claude-ttl-message",
+        model: "claude-sonnet-4",
+        usage: {
+          input_tokens: 100,
+          output_tokens: 20,
+          cache_read_input_tokens: 500,
+          cache_creation_input_tokens: 300,
+          cache_creation: {
+            ephemeral_5m_input_tokens: 200,
+            ephemeral_1h_input_tokens: 100,
+          },
+        },
+      },
+    }),
+  );
+
+  const events = await buildDailyUsageEvents({ claudeFiles: [filePath] });
+  assert.equal(events.length, 1);
+  assert.equal(events[0].cacheWriteTokens, 300);
+  assert.equal(events[0].cacheWrite5mTokens, 200);
+  assert.equal(events[0].cacheWrite1hTokens, 100);
+  assert.equal(events[0].totalTokens, 920);
 });

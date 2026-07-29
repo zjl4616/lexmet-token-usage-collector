@@ -40,22 +40,25 @@ test("Windows installer creates a management command", async () => {
   assert.match(script, /\$Handler\.AllowAutoRedirect = \$false/);
 });
 
-test("committed release files pin the current collector digest", async () => {
+test("prepared web installers pin the current collector digest", async () => {
   const collector = await readFile(
-    new URL("../release/token-usage-collector.mjs", import.meta.url),
+    new URL(
+      "../../../apps/web/public/collector/token-usage-collector.mjs",
+      import.meta.url,
+    ),
   );
   const collectorDigest = createHash("sha256")
     .update(collector)
     .digest("hex");
-  const publishedChecksum = await readFile(
-    new URL("../release/token-usage-collector.mjs.sha256", import.meta.url),
+  const generated = await readFile(
+    new URL(
+      "../../../apps/web/src/generated/collector-assets.ts",
+      import.meta.url,
+    ),
     "utf8",
   );
 
-  assert.equal(
-    publishedChecksum,
-    `${collectorDigest}  token-usage-collector.mjs\n`,
-  );
+  assert.match(generated, new RegExp(collectorDigest));
 
   for (const fileName of ["install.sh", "install.ps1"]) {
     const template = await readFile(
@@ -63,7 +66,7 @@ test("committed release files pin the current collector digest", async () => {
       "utf8",
     );
     const prepared = await readFile(
-      new URL(`../release/${fileName}`, import.meta.url),
+      new URL(`../../../apps/web/public/collector/${fileName}`, import.meta.url),
       "utf8",
     );
 
@@ -83,7 +86,7 @@ test("committed release files pin the current collector digest", async () => {
     const installerDigest = createHash("sha256")
       .update(prepared)
       .digest("hex");
-    assert.equal(installerDigest.length, 64);
+    assert.match(generated, new RegExp(installerDigest));
   }
 });
 
@@ -100,6 +103,10 @@ test("collector enforces fixed network targets and path-minimized state", async 
   assert.match(
     source,
     /https:\/\/api\.lexmet\.com\/api\/token\/v1\/usage-events\/batch/,
+  );
+  assert.match(
+    source,
+    /https:\/\/api\.lexmet\.com\/api\/token\/v1\/usage-events\/reconcile/,
   );
   assert.match(source, /redirect: "error"/);
   assert.doesNotMatch(source, /--endpoint|config\.endpoint|JSON\.parse\(line\)/);
