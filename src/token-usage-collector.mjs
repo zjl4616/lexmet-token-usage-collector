@@ -1,0 +1,1652 @@
+#!/usr/bin/env node
+
+import {
+  chmod,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { createReadStream, existsSync } from "node:fs";
+import { homedir, hostname, platform, arch } from "node:os";
+import path from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { execFileSync, spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { JSONParser, TokenType } from "@streamparser/json";
+
+const VERSION = "0.3.5";
+export const PRICING_VERSION = "2026-07-28.api-standard.v1";
+const STATE_VERSION = 3;
+const PAIR_URL =
+  "https://api.lexmet.com/api/token/v1/devices/pair";
+const UPLOAD_URL =
+  "https://api.lexmet.com/api/token/v1/usage-events/batch";
+const ALLOWED_NETWORK_URLS = new Set([PAIR_URL, UPLOAD_URL]);
+const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
+const UPLOAD_REQUEST_TIMEOUT_MS = 45_000;
+const UPLOAD_BATCH_SIZE = 10;
+const MAX_JSONL_RECORD_BYTES = 8 * 1024 * 1024;
+const MAX_JSON_DEPTH = 64;
+const MAX_JSON_STRING_LENGTH = 1024 * 1024;
+const MAX_PROJECTED_STRING_LENGTH = 512;
+const CODEX_PROJECTION_PATHS = [
+  "$.timestamp",
+  "$.type",
+  "$.payload.id",
+  "$.payload.model_provider",
+  "$.payload.model",
+  "$.payload.type",
+  "$.payload.info.total_token_usage.*",
+  "$.payload.info.last_token_usage.*",
+];
+const CLAUDE_PROJECTION_PATHS = [
+  "$.timestamp",
+  "$.type",
+  "$.sessionId",
+  "$.uuid",
+  "$.message.id",
+  "$.message.model",
+  "$.message.usage.*",
+];
+const OPENAI_LONG_CONTEXT_THRESHOLD = 272_000;
+const OPENAI_PRICES = {
+  "gpt-5.6-sol": {
+    input: 5,
+    cacheRead: 0.5,
+    cacheWrite: 6.25,
+    output: 30,
+    longInput: 10,
+    longCacheRead: 1,
+    longCacheWrite: 12.5,
+    longOutput: 45,
+  },
+  "gpt-5.6-terra": {
+    input: 2.5,
+    cacheRead: 0.25,
+    cacheWrite: 3.125,
+    output: 15,
+    longInput: 5,
+    longCacheRead: 0.5,
+    longCacheWrite: 6.25,
+    longOutput: 22.5,
+  },
+  "gpt-5.6-luna": {
+    input: 1,
+    cacheRead: 0.1,
+    cacheWrite: 1.25,
+    output: 6,
+    longInput: 2,
+    longCacheRead: 0.2,
+    longCacheWrite: 2.5,
+    longOutput: 9,
+  },
+  "gpt-5.5": {
+    input: 5,
+    cacheRead: 0.5,
+    cacheWrite: 5,
+    output: 30,
+    longInput: 10,
+    longCacheRead: 1,
+    longCacheWrite: 10,
+    longOutput: 45,
+  },
+};
+const ANTHROPIC_PRICES = [
+  {
+    patterns: ["claude-fable-5", "claude-mythos-5"],
+    input: 10,
+    cacheRead: 1,
+    cacheWrite: 12.5,
+    output: 50,
+  },
+  {
+    patterns: [
+      "claude-opus-5",
+      "claude-opus-4-8",
+      "claude-opus-4-7",
+      "claude-opus-4-6",
+      "claude-opus-4-5",
+    ],
+    input: 5,
+    cacheRead: 0.5,
+    cacheWrite: 6.25,
+    output: 25,
+  },
+  {
+    patterns: ["claude-opus-4-1", "claude-opus-4"],
+    input: 15,
+    cacheRead: 1.5,
+    cacheWrite: 18.75,
+    output: 75,
+  },
+  {
+    patterns: [
+      "claude-sonnet-4-6",
+      "claude-sonnet-4-5",
+      "claude-sonnet-4",
+    ],
+    input: 3,
+    cacheRead: 0.3,
+    cacheWrite: 3.75,
+    output: 15,
+  },
+  {
+    patterns: ["claude-haiku-4-5"],
+    input: 1,
+    cacheRead: 0.1,
+    cacheWrite: 1.25,
+    output: 5,
+  },
+  {
+    patterns: ["claude-haiku-3-5"],
+    input: 0.8,
+    cacheRead: 0.08,
+    cacheWrite: 1,
+    output: 4,
+  },
+];
+const HOME_DIR = process.env.TOKEN_USAGE_HOME || homedir();
+const DATA_DIR =
+  process.env.TOKEN_USAGE_DATA_DIR ||
+  (process.platform === "win32"
+    ? path.join(
+        process.env.LOCALAPPDATA || path.join(HOME_DIR, "AppData", "Local"),
+        "TokenUsage",
+      )
+    : path.join(HOME_DIR, ".token-usage"));
+const CONFIG_PATH = path.join(DATA_DIR, "config.json");
+const STATE_PATH = path.join(DATA_DIR, "state.json");
+const STATUS_PATH = path.join(DATA_DIR, "status.json");
+const LOG_PATH = path.join(DATA_DIR, "collector.log");
+
+function asObject(value) {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value
+    : null;
+}
+
+function numberValue(value) {
+  return Number.isFinite(Number(value)) ? Math.max(0, Math.trunc(Number(value))) : 0;
+}
+
+function normalizedModelName(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[._\s]+/g, "-")
+    .replace(/-+/g, "-");
+}
+
+function openAiPrice(model) {
+  const normalized = normalizedModelName(model);
+  if (normalized === "gpt-5-6" || normalized === "gpt-5.6") {
+    return OPENAI_PRICES["gpt-5.6-sol"];
+  }
+  if (normalized === "gpt-5-6-sol") {
+    return OPENAI_PRICES["gpt-5.6-sol"];
+  }
+  if (normalized === "gpt-5-6-terra") {
+    return OPENAI_PRICES["gpt-5.6-terra"];
+  }
+  if (normalized === "gpt-5-6-luna") {
+    return OPENAI_PRICES["gpt-5.6-luna"];
+  }
+  if (normalized === "gpt-5-5" || normalized.startsWith("gpt-5-5-2026-")) {
+    return OPENAI_PRICES["gpt-5.5"];
+  }
+  return null;
+}
+
+function anthropicPrice(model) {
+  const normalized = normalizedModelName(model);
+  return (
+    ANTHROPIC_PRICES.find((entry) =>
+      entry.patterns.some(
+        (pattern) =>
+          normalized === pattern || normalized.startsWith(`${pattern}-`),
+      ),
+    ) || null
+  );
+}
+
+export function estimateApiCost({
+  provider,
+  model,
+  inputTokens,
+  outputTokens,
+  cacheReadTokens,
+  cacheWriteTokens,
+}) {
+  const normalizedProvider = String(provider || "").toLowerCase();
+  const input = numberValue(inputTokens);
+  const output = numberValue(outputTokens);
+  const cacheRead = Math.min(input, numberValue(cacheReadTokens));
+  const cacheWrite = Math.min(
+    Math.max(0, input - cacheRead),
+    numberValue(cacheWriteTokens),
+  );
+  const uncachedInput = Math.max(0, input - cacheRead - cacheWrite);
+
+  let price = null;
+  let longContext = false;
+  if (
+    normalizedProvider.includes("openai") ||
+    normalizedModelName(model).startsWith("gpt-")
+  ) {
+    price = openAiPrice(model);
+    longContext = input > OPENAI_LONG_CONTEXT_THRESHOLD;
+  } else if (
+    normalizedProvider.includes("anthropic") ||
+    normalizedModelName(model).startsWith("claude-")
+  ) {
+    price = anthropicPrice(model);
+  }
+  if (!price) return null;
+
+  const inputRate = longContext ? price.longInput : price.input;
+  const cacheReadRate = longContext
+    ? price.longCacheRead
+    : price.cacheRead;
+  const cacheWriteRate = longContext
+    ? price.longCacheWrite
+    : price.cacheWrite;
+  const outputRate = longContext ? price.longOutput : price.output;
+  if (
+    ![inputRate, cacheReadRate, cacheWriteRate, outputRate].every(Number.isFinite)
+  ) {
+    return null;
+  }
+
+  return {
+    estimatedCostMicros: Math.round(
+      uncachedInput * inputRate +
+        cacheRead * cacheReadRate +
+        cacheWrite * cacheWriteRate +
+        output * outputRate,
+    ),
+    currency: "USD",
+    pricingVersion: PRICING_VERSION,
+    longContext,
+  };
+}
+
+function usageTotal(usage) {
+  return (
+    numberValue(usage.input_tokens) +
+    numberValue(usage.output_tokens) +
+    numberValue(usage.cache_read_input_tokens) +
+    numberValue(usage.cache_creation_input_tokens)
+  );
+}
+
+function inferProvider(model, fallback = "") {
+  const value = `${model} ${fallback}`.toLowerCase();
+  if (value.includes("claude") || value.includes("anthropic")) return "Anthropic";
+  if (value.includes("gemini") || value.includes("google")) return "Google";
+  if (value.includes("deepseek")) return "DeepSeek";
+  if (value.includes("glm") || value.includes("zhipu")) return "智谱AI";
+  if (value.includes("kimi") || value.includes("moonshot")) return "月之暗面";
+  if (value.includes("hunyuan") || value.includes("tencent")) return "腾讯混元";
+  if (value.includes("qwen") || value.includes("dashscope")) return "阿里通义";
+  if (value.includes("doubao") || value.includes("volc")) return "字节豆包";
+  if (
+    value.includes("gpt") ||
+    value.includes("openai") ||
+    value.includes("codex") ||
+    /^o\d/.test(value)
+  ) {
+    return "OpenAI";
+  }
+  return fallback || "未知服务商";
+}
+
+function projectedPath(item) {
+  const parts = item.stack
+    .map((entry) => entry.key)
+    .filter((key) => typeof key === "string" || typeof key === "number");
+  if (typeof item.key === "string" || typeof item.key === "number") {
+    parts.push(item.key);
+  }
+  return parts.join(".");
+}
+
+function hasNonWhitespace(buffer) {
+  for (const byte of buffer) {
+    if (byte !== 0x09 && byte !== 0x0d && byte !== 0x20) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function readProjectedJsonLines(filePath, paths, visitor) {
+  const input = createReadStream(filePath);
+  let parser = null;
+  let projection = null;
+  let recordBytes = 0;
+  let recordInvalid = false;
+  let depth = 0;
+
+  function beginRecord() {
+    projection = Object.create(null);
+    parser = new JSONParser({
+      paths,
+      keepStack: false,
+      stringBufferSize: 64 * 1024,
+      numberBufferSize: 64,
+    });
+    parser.onToken = ({ token, value, partial }) => {
+      if (partial) return;
+      if (token === TokenType.LEFT_BRACE || token === TokenType.LEFT_BRACKET) {
+        depth += 1;
+        if (depth > MAX_JSON_DEPTH) {
+          throw new Error("JSON 记录嵌套过深");
+        }
+      } else if (
+        token === TokenType.RIGHT_BRACE ||
+        token === TokenType.RIGHT_BRACKET
+      ) {
+        depth = Math.max(0, depth - 1);
+      } else if (
+        token === TokenType.STRING &&
+        typeof value === "string" &&
+        value.length > MAX_JSON_STRING_LENGTH
+      ) {
+        throw new Error("JSON 字符串超过安全上限");
+      }
+    };
+    parser.onValue = (item) => {
+      const key = projectedPath(item);
+      if (!key) return;
+      if (
+        typeof item.value === "string" &&
+        item.value.length > MAX_PROJECTED_STRING_LENGTH
+      ) {
+        return;
+      }
+      if (
+        typeof item.value === "string" ||
+        typeof item.value === "number" ||
+        typeof item.value === "boolean" ||
+        item.value === null
+      ) {
+        projection[key] = item.value;
+      }
+    };
+  }
+
+  async function finishRecord() {
+    if (parser && !recordInvalid) {
+      try {
+        if (!parser.isEnded) {
+          parser.end();
+        }
+        await visitor(projection);
+      } catch {
+        // A partially written final line is expected while an AI tool is running.
+      }
+    }
+    parser = null;
+    projection = null;
+    recordBytes = 0;
+    recordInvalid = false;
+    depth = 0;
+  }
+
+  function feed(segment) {
+    recordBytes += segment.length;
+    if (recordBytes > MAX_JSONL_RECORD_BYTES) {
+      recordInvalid = true;
+      parser = null;
+      projection = null;
+      return;
+    }
+    if (recordInvalid || segment.length === 0) return;
+    if (!parser) {
+      if (!hasNonWhitespace(segment)) return;
+      beginRecord();
+    }
+    if (parser.isEnded) {
+      if (hasNonWhitespace(segment)) {
+        recordInvalid = true;
+      }
+      return;
+    }
+    try {
+      parser.write(segment);
+    } catch {
+      recordInvalid = true;
+      parser = null;
+      projection = null;
+    }
+  }
+
+  for await (const chunk of input) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    let offset = 0;
+    for (let index = 0; index < buffer.length; index += 1) {
+      if (buffer[index] !== 0x0a) continue;
+      feed(buffer.subarray(offset, index));
+      await finishRecord();
+      offset = index + 1;
+    }
+    if (offset < buffer.length) {
+      feed(buffer.subarray(offset));
+    }
+  }
+  await finishRecord();
+}
+
+function projectedUsage(record, prefix, fieldNames) {
+  const usage = {};
+  let found = false;
+  for (const fieldName of fieldNames) {
+    const key = `${prefix}.${fieldName}`;
+    if (Object.hasOwn(record, key)) {
+      usage[fieldName] = record[key];
+      found = true;
+    }
+  }
+  return found ? usage : null;
+}
+
+export async function parseCodexFile(filePath) {
+  let sessionId = path.basename(filePath, ".jsonl");
+  let startedAt = null;
+  let endedAt = null;
+  let model = "unknown";
+  let modelProvider = "";
+  let usage = null;
+  let estimatedCostMicros = 0;
+  let hasPricedUsage = false;
+  let hasUnpricedUsage = false;
+  const cumulativeUsageSignatures = new Set();
+
+  await readProjectedJsonLines(filePath, CODEX_PROJECTION_PATHS, (record) => {
+    const timestamp =
+      typeof record.timestamp === "string" ? record.timestamp : null;
+    if (timestamp && !startedAt) startedAt = timestamp;
+    if (timestamp) endedAt = timestamp;
+
+    if (record.type === "session_meta") {
+      if (typeof record["payload.id"] === "string") {
+        sessionId = record["payload.id"];
+      }
+      if (typeof record["payload.model_provider"] === "string") {
+        modelProvider = record["payload.model_provider"];
+      }
+      return;
+    }
+    if (
+      record.type === "turn_context" &&
+      typeof record["payload.model"] === "string"
+    ) {
+      model = record["payload.model"];
+      return;
+    }
+    if (
+      record.type === "event_msg" &&
+      record["payload.type"] === "token_count"
+    ) {
+      const total = projectedUsage(
+        record,
+        "payload.info.total_token_usage",
+        [
+          "input_tokens",
+          "cached_input_tokens",
+          "cache_write_input_tokens",
+          "output_tokens",
+          "reasoning_output_tokens",
+          "total_tokens",
+        ],
+      );
+      if (total) {
+        usage = total;
+        const signature = [
+          numberValue(total.input_tokens),
+          numberValue(total.cached_input_tokens),
+          numberValue(total.cache_write_input_tokens),
+          numberValue(total.output_tokens),
+          numberValue(total.total_tokens),
+        ].join(":");
+        if (!cumulativeUsageSignatures.has(signature)) {
+          cumulativeUsageSignatures.add(signature);
+          const last =
+            projectedUsage(record, "payload.info.last_token_usage", [
+              "input_tokens",
+              "cached_input_tokens",
+              "cache_write_input_tokens",
+              "output_tokens",
+            ]) || total;
+          const priced = estimateApiCost({
+            provider: inferProvider(model, modelProvider),
+            model,
+            inputTokens: last.input_tokens,
+            outputTokens: last.output_tokens,
+            cacheReadTokens: last.cached_input_tokens,
+            cacheWriteTokens: last.cache_write_input_tokens,
+          });
+          if (priced) {
+            hasPricedUsage = true;
+            estimatedCostMicros += priced.estimatedCostMicros;
+          } else {
+            hasUnpricedUsage = true;
+          }
+        }
+      }
+    }
+  });
+
+  if (!usage || !startedAt) return null;
+  const inputTokens = numberValue(usage.input_tokens);
+  const outputTokens = numberValue(usage.output_tokens);
+  const cacheReadTokens = numberValue(usage.cached_input_tokens);
+  const cacheWriteTokens = numberValue(usage.cache_write_input_tokens);
+  const pricingCalculated = hasPricedUsage && !hasUnpricedUsage;
+  return {
+    eventId: sessionId,
+    provider: inferProvider(model, modelProvider),
+    source: "Codex",
+    model,
+    startedAt,
+    endedAt,
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    reasoningTokens: numberValue(usage.reasoning_output_tokens),
+    totalTokens:
+      numberValue(usage.total_tokens) || inputTokens + outputTokens,
+    estimatedCostMicros: pricingCalculated ? estimatedCostMicros : 0,
+    currency: "USD",
+    pricingVersion: pricingCalculated ? PRICING_VERSION : "not_calculated",
+    confidence: "local_structured",
+    collectorVersion: VERSION,
+  };
+}
+
+export async function parseClaudeFile(filePath) {
+  let sessionId = path.basename(filePath, ".jsonl");
+  let startedAt = null;
+  let endedAt = null;
+  let model = "unknown";
+  const messages = new Map();
+
+  await readProjectedJsonLines(filePath, CLAUDE_PROJECTION_PATHS, (record) => {
+    if (typeof record.sessionId === "string") sessionId = record.sessionId;
+    const timestamp =
+      typeof record.timestamp === "string" ? record.timestamp : null;
+    if (timestamp && !startedAt) startedAt = timestamp;
+    if (timestamp) endedAt = timestamp;
+    if (record.type !== "assistant") return;
+
+    const usage = projectedUsage(record, "message.usage", [
+      "input_tokens",
+      "output_tokens",
+      "cache_read_input_tokens",
+      "cache_creation_input_tokens",
+    ]);
+    if (!usage) return;
+    if (
+      typeof record["message.model"] === "string" &&
+      record["message.model"] !== "<synthetic>"
+    ) {
+      model = record["message.model"];
+    }
+    const key =
+      (typeof record["message.id"] === "string" && record["message.id"]) ||
+      (typeof record.uuid === "string" && record.uuid) ||
+      `${timestamp || "unknown"}-${messages.size}`;
+    const previous = messages.get(key);
+    if (!previous || usageTotal(usage) >= usageTotal(previous.usage)) {
+      messages.set(key, { usage, model });
+    }
+  });
+
+  if (messages.size === 0 || !startedAt) return null;
+  const totals = {
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  };
+  let estimatedCostMicros = 0;
+  let pricingCalculated = true;
+  for (const message of messages.values()) {
+    const usage = message.usage;
+    totals.inputTokens += numberValue(usage.input_tokens);
+    totals.outputTokens += numberValue(usage.output_tokens);
+    totals.cacheReadTokens += numberValue(usage.cache_read_input_tokens);
+    totals.cacheWriteTokens += numberValue(usage.cache_creation_input_tokens);
+    const priced = estimateApiCost({
+      provider: "Anthropic",
+      model: message.model,
+      inputTokens:
+        numberValue(usage.input_tokens) +
+        numberValue(usage.cache_read_input_tokens) +
+        numberValue(usage.cache_creation_input_tokens),
+      outputTokens: usage.output_tokens,
+      cacheReadTokens: usage.cache_read_input_tokens,
+      cacheWriteTokens: usage.cache_creation_input_tokens,
+    });
+    if (priced) {
+      estimatedCostMicros += priced.estimatedCostMicros;
+    } else {
+      pricingCalculated = false;
+    }
+  }
+  const inputTokens =
+    totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens;
+  return {
+    eventId: sessionId,
+    provider: "Anthropic",
+    source: "Claude Code",
+    model,
+    startedAt,
+    endedAt,
+    inputTokens,
+    outputTokens: totals.outputTokens,
+    cacheReadTokens: totals.cacheReadTokens,
+    cacheWriteTokens: totals.cacheWriteTokens,
+    reasoningTokens: 0,
+    totalTokens: inputTokens + totals.outputTokens,
+    estimatedCostMicros: pricingCalculated ? estimatedCostMicros : 0,
+    currency: "USD",
+    pricingVersion: pricingCalculated ? PRICING_VERSION : "not_calculated",
+    confidence: "local_structured",
+    collectorVersion: VERSION,
+  };
+}
+
+function dateInShanghai(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(
+    parts.map((part) => [part.type, part.value]),
+  );
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function normalizedUsageSnapshot(usage) {
+  const inputTokens = numberValue(usage && usage.input_tokens);
+  const outputTokens = numberValue(usage && usage.output_tokens);
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens: Math.min(
+      inputTokens,
+      numberValue(usage && usage.cached_input_tokens),
+    ),
+    cacheWriteTokens: Math.min(
+      inputTokens,
+      numberValue(usage && usage.cache_write_input_tokens),
+    ),
+    reasoningTokens: numberValue(usage && usage.reasoning_output_tokens),
+    totalTokens:
+      numberValue(usage && usage.total_tokens) ||
+      inputTokens + outputTokens,
+  };
+}
+
+function usageDelta(current, previous) {
+  const inputTokens = Math.max(
+    0,
+    current.inputTokens - previous.inputTokens,
+  );
+  const outputTokens = Math.max(
+    0,
+    current.outputTokens - previous.outputTokens,
+  );
+  const cacheReadTokens = Math.min(
+    inputTokens,
+    Math.max(0, current.cacheReadTokens - previous.cacheReadTokens),
+  );
+  const cacheWriteTokens = Math.min(
+    Math.max(0, inputTokens - cacheReadTokens),
+    Math.max(0, current.cacheWriteTokens - previous.cacheWriteTokens),
+  );
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    reasoningTokens: Math.max(
+      0,
+      current.reasoningTokens - previous.reasoningTokens,
+    ),
+    totalTokens: Math.max(
+      inputTokens + outputTokens,
+      current.totalTokens - previous.totalTokens,
+    ),
+  };
+}
+
+function dailyEventKey({ source, sessionId, date, provider, model }) {
+  return [source, sessionId, date, provider, model].join("\n");
+}
+
+function addDailyUsage(buckets, identity, timestamp, usage) {
+  const date = dateInShanghai(timestamp);
+  if (!date || usage.totalTokens <= 0) return;
+  const key = dailyEventKey({ ...identity, date });
+  const existing = buckets.get(key) || {
+    ...identity,
+    date,
+    startedAt: timestamp,
+    endedAt: timestamp,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    reasoningTokens: 0,
+    totalTokens: 0,
+    estimatedCostMicros: 0,
+    hasPricedUsage: false,
+    hasUnpricedUsage: false,
+  };
+  existing.startedAt = earliestIso(existing.startedAt, timestamp);
+  existing.endedAt = latestIso(existing.endedAt, timestamp);
+  for (const field of [
+    "inputTokens",
+    "outputTokens",
+    "cacheReadTokens",
+    "cacheWriteTokens",
+    "reasoningTokens",
+    "totalTokens",
+  ]) {
+    existing[field] += numberValue(usage[field]);
+  }
+  const priced = estimateApiCost({
+    provider: identity.provider,
+    model: identity.model,
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    cacheReadTokens: usage.cacheReadTokens,
+    cacheWriteTokens: usage.cacheWriteTokens,
+  });
+  if (priced) {
+    existing.hasPricedUsage = true;
+    existing.estimatedCostMicros += priced.estimatedCostMicros;
+  } else {
+    existing.hasUnpricedUsage = true;
+  }
+  buckets.set(key, existing);
+}
+
+function finalizeDailyEvents(buckets) {
+  return Array.from(buckets.values())
+    .map((bucket) => {
+      const pricingCalculated =
+        bucket.hasPricedUsage && !bucket.hasUnpricedUsage;
+      const eventHash = createHash("sha256")
+        .update(
+          dailyEventKey({
+            source: bucket.source,
+            sessionId: bucket.sessionId,
+            date: bucket.date,
+            provider: bucket.provider,
+            model: bucket.model,
+          }),
+          "utf8",
+        )
+        .digest("hex");
+      return {
+        eventId: `daily_${eventHash}`,
+        provider: bucket.provider,
+        source: bucket.source,
+        model: bucket.model,
+        startedAt: bucket.startedAt,
+        endedAt: bucket.endedAt,
+        inputTokens: bucket.inputTokens,
+        outputTokens: bucket.outputTokens,
+        cacheReadTokens: bucket.cacheReadTokens,
+        cacheWriteTokens: bucket.cacheWriteTokens,
+        reasoningTokens: bucket.reasoningTokens,
+        totalTokens: bucket.totalTokens,
+        estimatedCostMicros: pricingCalculated
+          ? bucket.estimatedCostMicros
+          : 0,
+        currency: "USD",
+        pricingVersion: pricingCalculated
+          ? PRICING_VERSION
+          : "not_calculated",
+        confidence: "local_structured_daily",
+        collectorVersion: VERSION,
+      };
+    })
+    .sort(
+      (left, right) =>
+        left.startedAt.localeCompare(right.startedAt) ||
+        left.eventId.localeCompare(right.eventId),
+    );
+}
+
+async function readCodexUsagePoints(filePath) {
+  let sessionId = path.basename(filePath, ".jsonl");
+  let model = "unknown";
+  let modelProvider = "";
+  const points = [];
+
+  await readProjectedJsonLines(filePath, CODEX_PROJECTION_PATHS, (record) => {
+    if (record.type === "session_meta") {
+      if (typeof record["payload.id"] === "string") {
+        sessionId = record["payload.id"];
+      }
+      if (typeof record["payload.model_provider"] === "string") {
+        modelProvider = record["payload.model_provider"];
+      }
+      return;
+    }
+    if (
+      record.type === "turn_context" &&
+      typeof record["payload.model"] === "string"
+    ) {
+      model = record["payload.model"];
+      return;
+    }
+    if (
+      record.type !== "event_msg" ||
+      record["payload.type"] !== "token_count" ||
+      typeof record.timestamp !== "string"
+    ) {
+      return;
+    }
+    const usage = projectedUsage(
+      record,
+      "payload.info.total_token_usage",
+      [
+        "input_tokens",
+        "cached_input_tokens",
+        "cache_write_input_tokens",
+        "output_tokens",
+        "reasoning_output_tokens",
+        "total_tokens",
+      ],
+    );
+    if (!usage) return;
+    points.push({
+      timestamp: record.timestamp,
+      model,
+      provider: inferProvider(model, modelProvider),
+      usage: normalizedUsageSnapshot(usage),
+    });
+  });
+  return { sessionId, points };
+}
+
+async function readClaudeUsagePoints(filePath) {
+  let sessionId = path.basename(filePath, ".jsonl");
+  const points = [];
+  await readProjectedJsonLines(filePath, CLAUDE_PROJECTION_PATHS, (record) => {
+    if (typeof record.sessionId === "string") {
+      sessionId = record.sessionId;
+    }
+    if (
+      record.type !== "assistant" ||
+      typeof record.timestamp !== "string"
+    ) {
+      return;
+    }
+    const usage = projectedUsage(record, "message.usage", [
+      "input_tokens",
+      "output_tokens",
+      "cache_read_input_tokens",
+      "cache_creation_input_tokens",
+    ]);
+    if (!usage) return;
+    const model =
+      typeof record["message.model"] === "string" &&
+      record["message.model"] !== "<synthetic>"
+        ? record["message.model"]
+        : "unknown";
+    const cacheReadTokens = numberValue(usage.cache_read_input_tokens);
+    const cacheWriteTokens = numberValue(usage.cache_creation_input_tokens);
+    const uncachedInputTokens = numberValue(usage.input_tokens);
+    const inputTokens =
+      uncachedInputTokens + cacheReadTokens + cacheWriteTokens;
+    const outputTokens = numberValue(usage.output_tokens);
+    points.push({
+      sessionId,
+      messageId:
+        (typeof record["message.id"] === "string" &&
+          record["message.id"]) ||
+        (typeof record.uuid === "string" && record.uuid) ||
+        `${record.timestamp}-${points.length}`,
+      timestamp: record.timestamp,
+      model,
+      provider: "Anthropic",
+      usage: {
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+        reasoningTokens: 0,
+        totalTokens: inputTokens + outputTokens,
+      },
+    });
+  });
+  return points;
+}
+
+export async function buildDailyUsageEvents({
+  codexFiles = [],
+  claudeFiles = [],
+} = {}) {
+  const buckets = new Map();
+  const codexSessions = new Map();
+  for (const filePath of codexFiles) {
+    const parsed = await readCodexUsagePoints(filePath);
+    const points = codexSessions.get(parsed.sessionId) || [];
+    points.push(...parsed.points);
+    codexSessions.set(parsed.sessionId, points);
+  }
+
+  const emptyUsage = normalizedUsageSnapshot(null);
+  for (const [sessionId, points] of codexSessions) {
+    points.sort(
+      (left, right) =>
+        Date.parse(left.timestamp) - Date.parse(right.timestamp) ||
+        left.usage.totalTokens - right.usage.totalTokens,
+    );
+    let previous = emptyUsage;
+    for (const point of points) {
+      if (point.usage.totalTokens <= previous.totalTokens) continue;
+      addDailyUsage(
+        buckets,
+        {
+          source: "Codex",
+          sessionId,
+          provider: point.provider,
+          model: point.model,
+        },
+        point.timestamp,
+        usageDelta(point.usage, previous),
+      );
+      previous = point.usage;
+    }
+  }
+
+  const claudeMessages = new Map();
+  for (const filePath of claudeFiles) {
+    for (const point of await readClaudeUsagePoints(filePath)) {
+      const key = `${point.sessionId}\n${point.messageId}`;
+      const previous = claudeMessages.get(key);
+      if (
+        !previous ||
+        point.usage.totalTokens > previous.usage.totalTokens ||
+        (point.usage.totalTokens === previous.usage.totalTokens &&
+          Date.parse(point.timestamp) < Date.parse(previous.timestamp))
+      ) {
+        claudeMessages.set(key, point);
+      }
+    }
+  }
+  for (const point of claudeMessages.values()) {
+    addDailyUsage(
+      buckets,
+      {
+        source: "Claude Code",
+        sessionId: point.sessionId,
+        provider: point.provider,
+        model: point.model,
+      },
+      point.timestamp,
+      point.usage,
+    );
+  }
+  return finalizeDailyEvents(buckets);
+}
+
+async function listFiles(root, suffix) {
+  if (!existsSync(root)) return [];
+  const result = [];
+  const pending = [root];
+  while (pending.length > 0) {
+    const current = pending.pop();
+    let entries = [];
+    try {
+      entries = await readdir(current, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        pending.push(fullPath);
+      } else if (entry.isFile() && entry.name.endsWith(suffix)) {
+        result.push(fullPath);
+      }
+    }
+  }
+  return result;
+}
+
+async function readJson(filePath, fallback) {
+  try {
+    return JSON.parse(await readFile(filePath, "utf8"));
+  } catch {
+    return fallback;
+  }
+}
+
+async function writePrivateJson(filePath, value) {
+  await mkdir(path.dirname(filePath), { recursive: true });
+  await writeFile(filePath, `${JSON.stringify(value, null, 2)}\n`, {
+    encoding: "utf8",
+    mode: 0o600,
+  });
+  if (process.platform !== "win32") {
+    await chmod(filePath, 0o600);
+  }
+}
+
+async function fileSignature(filePath) {
+  const metadata = await stat(filePath);
+  return `${metadata.size}:${Math.trunc(metadata.mtimeMs)}`;
+}
+
+function stateFileKey(sourceId, root, filePath) {
+  const relativePath = path.relative(root, filePath).split(path.sep).join("/");
+  const digest = createHash("sha256")
+    .update(relativePath, "utf8")
+    .digest("hex");
+  return `${sourceId}:${digest}`;
+}
+
+function sessionStateKey(event) {
+  return createHash("sha256")
+    .update(`${event.source}\n${event.eventId}`, "utf8")
+    .digest("hex");
+}
+
+function earliestIso(left, right) {
+  if (!left) return right || null;
+  if (!right) return left;
+  return Date.parse(left) <= Date.parse(right) ? left : right;
+}
+
+function latestIso(left, right) {
+  if (!left) return right || null;
+  if (!right) return left;
+  return Date.parse(left) >= Date.parse(right) ? left : right;
+}
+
+export function mergeUsageSnapshots(previous, incoming) {
+  if (!previous) return { ...incoming };
+  if (!incoming) return { ...previous };
+  if (
+    previous.source !== incoming.source ||
+    previous.eventId !== incoming.eventId
+  ) {
+    throw new Error("不能合并不同会话的用量快照");
+  }
+
+  const previousTotal = numberValue(previous.totalTokens);
+  const incomingTotal = numberValue(incoming.totalTokens);
+  const previousEndedAt = Date.parse(previous.endedAt || previous.startedAt || "");
+  const incomingEndedAt = Date.parse(incoming.endedAt || incoming.startedAt || "");
+  const useIncoming =
+    incomingTotal > previousTotal ||
+    (incomingTotal === previousTotal && incomingEndedAt > previousEndedAt);
+  const winner = useIncoming ? incoming : previous;
+
+  return {
+    ...winner,
+    startedAt: earliestIso(previous.startedAt, incoming.startedAt),
+    endedAt: latestIso(previous.endedAt, incoming.endedAt),
+    collectorVersion: VERSION,
+  };
+}
+
+function usageSnapshotChanged(previous, next) {
+  return JSON.stringify(previous || null) !== JSON.stringify(next || null);
+}
+
+async function scanUsage({ ignoreState = false } = {}) {
+  const previousState = ignoreState
+    ? { files: {} }
+    : await readJson(STATE_PATH, { files: {} });
+  const mustRebuild =
+    ignoreState ||
+    previousState.stateVersion !== STATE_VERSION ||
+    previousState.pricingVersion !== PRICING_VERSION;
+  const nextFiles = {};
+  const previousSessions =
+    !mustRebuild &&
+    previousState.sessions &&
+    typeof previousState.sessions === "object"
+      ? previousState.sessions
+      : {};
+  const sessions = new Map(
+    Object.entries(previousSessions).filter(
+      ([key, event]) =>
+        /^[a-f0-9]{64}$/.test(key) &&
+        event &&
+        typeof event === "object" &&
+        typeof event.eventId === "string",
+    ),
+  );
+  const changedSessionKeys = new Set();
+  let logFiles = 0;
+  let parsedFiles = 0;
+  const sources = [
+    {
+      id: "codex",
+      root: path.join(HOME_DIR, ".codex", "sessions"),
+      suffix: ".jsonl",
+    },
+    {
+      id: "claude",
+      root: path.join(HOME_DIR, ".claude", "projects"),
+      suffix: ".jsonl",
+    },
+  ];
+
+  let filesChanged = mustRebuild;
+  for (const source of sources) {
+    source.files = await listFiles(source.root, source.suffix);
+    logFiles += source.files.length;
+    for (const filePath of source.files) {
+      const signature = await fileSignature(filePath);
+      const stateKey = stateFileKey(source.id, source.root, filePath);
+      nextFiles[stateKey] = signature;
+      if (previousState.files?.[stateKey] !== signature) {
+        filesChanged = true;
+      }
+    }
+  }
+  if (
+    Object.keys(previousState.files || {}).some(
+      (stateKey) => !Object.hasOwn(nextFiles, stateKey),
+    )
+  ) {
+    filesChanged = true;
+  }
+
+  if (!filesChanged) {
+    return {
+      events: [],
+      nextFiles,
+      sessions: Object.fromEntries(sessions),
+      logFiles,
+      parsedFiles,
+    };
+  }
+
+  const dailyEvents = await buildDailyUsageEvents({
+    codexFiles: sources[0].files,
+    claudeFiles: sources[1].files,
+  });
+  parsedFiles = logFiles;
+  const nextSessions = new Map();
+  for (const event of dailyEvents) {
+    const key = sessionStateKey(event);
+    const previous = sessions.get(key);
+    const merged = mergeUsageSnapshots(previous, event);
+    nextSessions.set(key, merged);
+    if (mustRebuild || usageSnapshotChanged(previous, merged)) {
+      changedSessionKeys.add(key);
+    }
+  }
+  const events = Array.from(
+    changedSessionKeys,
+    (key) => nextSessions.get(key),
+  ).filter(Boolean);
+  return {
+    events,
+    nextFiles,
+    sessions: Object.fromEntries(nextSessions),
+    logFiles,
+    parsedFiles,
+  };
+}
+
+function optionValue(args, name, fallback = "") {
+  const index = args.indexOf(name);
+  return index >= 0 && typeof args[index + 1] === "string"
+    ? args[index + 1]
+    : fallback;
+}
+
+async function fetchJson(
+  url,
+  init,
+  { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, attempts = 3 } = {},
+) {
+  if (!ALLOWED_NETWORK_URLS.has(url)) {
+    throw new Error("网络目标不在词元用量固定白名单中");
+  }
+  let lastError = null;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, {
+        ...init,
+        redirect: "error",
+        signal: controller.signal,
+      });
+      const payload = await response.json();
+      if (!response.ok || payload.ok !== true) {
+        const message =
+          payload?.error?.message || `服务返回 HTTP ${response.status}`;
+        throw new Error(message);
+      }
+      return payload.data;
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts - 1) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, 1000 * 2 ** attempt),
+        );
+      }
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  throw lastError || new Error("网络请求失败");
+}
+
+async function pair(args) {
+  const code = optionValue(args, "--code", args[0] || "");
+  if (!code) throw new Error("缺少配对码，请使用 --code ABCD-EFGH");
+  const existing = await readJson(CONFIG_PATH, {});
+  const deviceId =
+    typeof existing.deviceId === "string" ? existing.deviceId : randomUUID();
+  const data = await fetchJson(PAIR_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      pairCode: code,
+      deviceId,
+      deviceName: hostname(),
+      platform: `${platform()}-${arch()}`,
+      collectorVersion: VERSION,
+    }),
+  });
+  await writePrivateJson(CONFIG_PATH, {
+    deviceId,
+    deviceToken: data.deviceToken,
+    pairedAt: new Date().toISOString(),
+  });
+  console.log(`配对成功：${hostname()} (${platform()}-${arch()})`);
+}
+
+async function uploadEvents(config, events) {
+  let accepted = 0;
+  const totalBatches = Math.ceil(events.length / UPLOAD_BATCH_SIZE);
+  for (let index = 0; index < events.length; index += UPLOAD_BATCH_SIZE) {
+    const batch = events.slice(index, index + UPLOAD_BATCH_SIZE);
+    const batchNumber = Math.floor(index / UPLOAD_BATCH_SIZE) + 1;
+    const data = await fetchJson(
+      UPLOAD_URL,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${config.deviceToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ events: batch }),
+      },
+      {
+        timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
+        // An aborted HTTP request may still be finishing on the server.
+        // The next scheduled run safely retries snapshots without overlap.
+        attempts: 1,
+      },
+    );
+    accepted += numberValue(data.accepted);
+    console.log(
+      `上传进度：${batchNumber}/${totalBatches} 批，服务端已确认 ${accepted} 条日记录`,
+    );
+  }
+  return accepted;
+}
+
+async function runOnce() {
+  const config = await readJson(CONFIG_PATH, null);
+  if (!config?.deviceToken) {
+    throw new Error("设备尚未配对，请先登录词元用量官网生成配对码");
+  }
+  const scan = await scanUsage();
+  const startedAt = new Date().toISOString();
+  let accepted = 0;
+  if (scan.events.length > 0) {
+    accepted = await uploadEvents(config, scan.events);
+  }
+  await writePrivateJson(STATE_PATH, {
+    files: scan.nextFiles,
+    sessions: scan.sessions,
+    stateVersion: STATE_VERSION,
+    pricingVersion: PRICING_VERSION,
+    updatedAt: new Date().toISOString(),
+  });
+  await writePrivateJson(STATUS_PATH, {
+    ok: true,
+    startedAt,
+    completedAt: new Date().toISOString(),
+    scannedChanges: scan.events.length,
+    accepted,
+  });
+  console.log(
+    scan.events.length === 0
+      ? "同步完成：没有发现新增或变化的会话"
+      : `同步完成：已处理 ${accepted} 条日记录`,
+  );
+}
+
+async function preview() {
+  const scan = await scanUsage({ ignoreState: true });
+  const totals = new Map();
+  let totalTokens = 0;
+  let cachedInputTokens = 0;
+  let uncachedAndOutputTokens = 0;
+  let estimatedCostMicros = 0;
+  let unpricedRecords = 0;
+  for (const event of scan.events) {
+    totalTokens += event.totalTokens;
+    cachedInputTokens += event.cacheReadTokens;
+    uncachedAndOutputTokens += Math.max(
+      0,
+      event.inputTokens -
+        event.cacheReadTokens -
+        event.cacheWriteTokens +
+        event.outputTokens,
+    );
+    estimatedCostMicros += event.estimatedCostMicros;
+    if (event.pricingVersion === "not_calculated") {
+      unpricedRecords += 1;
+    }
+    totals.set(
+      event.source,
+      (totals.get(event.source) || 0) + event.totalTokens,
+    );
+  }
+  console.log(
+    `扫描 ${scan.logFiles} 个日志分卷，生成 ${scan.events.length} 条去重日记录`,
+  );
+  console.log(`总 Token（日记录累计）：${totalTokens.toLocaleString("zh-CN")}`);
+  console.log(`其中缓存输入：${cachedInputTokens.toLocaleString("zh-CN")}`);
+  console.log(
+    `非缓存输入与输出：${uncachedAndOutputTokens.toLocaleString("zh-CN")}`,
+  );
+  for (const [source, tokens] of totals) {
+    console.log(`${source}：${tokens.toLocaleString("zh-CN")}`);
+  }
+  console.log(
+    `预估 API 价值：$${(estimatedCostMicros / 1_000_000).toFixed(2)}`,
+  );
+  if (unpricedRecords > 0) {
+    console.log(`未定价日记录：${unpricedRecords}`);
+  }
+  console.log("本次仅本地预览，没有上传数据。");
+}
+
+function xmlEscape(value) {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function systemdQuote(value) {
+  return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+}
+
+function servicePaths() {
+  if (process.platform === "darwin") {
+    return {
+      definition: path.join(
+        HOME_DIR,
+        "Library",
+        "LaunchAgents",
+        "com.selfroam.token-usage.plist",
+      ),
+      label: "com.selfroam.token-usage",
+    };
+  }
+  if (process.platform === "linux") {
+    const unitDir = path.join(HOME_DIR, ".config", "systemd", "user");
+    return {
+      definition: path.join(unitDir, "token-usage.service"),
+      timer: path.join(unitDir, "token-usage.timer"),
+      label: "token-usage.timer",
+    };
+  }
+  return {
+    definition: path.join(DATA_DIR, "run.cmd"),
+    label: "TokenUsageCollector",
+  };
+}
+
+async function installService() {
+  const collectorPath = path.resolve(process.argv[1]);
+  const nodePath = process.execPath;
+  const paths = servicePaths();
+  await mkdir(path.dirname(paths.definition), { recursive: true });
+
+  if (process.platform === "darwin") {
+    const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${paths.label}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${xmlEscape(nodePath)}</string>
+    <string>${xmlEscape(collectorPath)}</string>
+    <string>run</string>
+    <string>--once</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>1800</integer>
+  <key>StandardOutPath</key><string>${xmlEscape(LOG_PATH)}</string>
+  <key>StandardErrorPath</key><string>${xmlEscape(LOG_PATH)}</string>
+</dict>
+</plist>
+`;
+    await writeFile(paths.definition, plist, "utf8");
+    spawnSync("launchctl", ["bootout", `gui/${process.getuid()}`, paths.definition]);
+    execFileSync("launchctl", [
+      "bootstrap",
+      `gui/${process.getuid()}`,
+      paths.definition,
+    ]);
+  } else if (process.platform === "linux") {
+    const service = `[Unit]
+Description=Token Usage Collector
+
+[Service]
+Type=oneshot
+ExecStart=${systemdQuote(nodePath)} ${systemdQuote(collectorPath)} run --once
+`;
+    const timer = `[Unit]
+Description=Run Token Usage Collector every 30 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+`;
+    await writeFile(paths.definition, service, "utf8");
+    await writeFile(paths.timer, timer, "utf8");
+    execFileSync("systemctl", ["--user", "daemon-reload"]);
+    execFileSync("systemctl", [
+      "--user",
+      "enable",
+      "--now",
+      "token-usage.timer",
+    ]);
+  } else if (process.platform === "win32") {
+    const wrapper = `@echo off\r\n"${nodePath}" "${collectorPath}" run --once >> "${LOG_PATH}" 2>&1\r\n`;
+    await writeFile(paths.definition, wrapper, "utf8");
+    const taskCommand = `cmd.exe /d /c ""${paths.definition}""`;
+    execFileSync("schtasks", [
+      "/Create",
+      "/F",
+      "/SC",
+      "MINUTE",
+      "/MO",
+      "30",
+      "/TN",
+      paths.label,
+      "/TR",
+      taskCommand,
+    ]);
+  } else {
+    throw new Error(`暂不支持 ${process.platform}`);
+  }
+  console.log("后台任务已安装：每 30 分钟自动同步一次");
+}
+
+async function uninstallService() {
+  const paths = servicePaths();
+  if (process.platform === "darwin") {
+    spawnSync("launchctl", [
+      "bootout",
+      `gui/${process.getuid()}`,
+      paths.definition,
+    ]);
+    await rm(paths.definition, { force: true });
+  } else if (process.platform === "linux") {
+    spawnSync("systemctl", [
+      "--user",
+      "disable",
+      "--now",
+      "token-usage.timer",
+    ]);
+    await rm(paths.definition, { force: true });
+    await rm(paths.timer, { force: true });
+    spawnSync("systemctl", ["--user", "daemon-reload"]);
+  } else if (process.platform === "win32") {
+    spawnSync("schtasks", ["/Delete", "/F", "/TN", paths.label]);
+    await rm(paths.definition, { force: true });
+  }
+  console.log("后台任务已卸载，本地统计数据和设备配对信息仍保留");
+}
+
+function serviceStatus() {
+  const paths = servicePaths();
+  if (process.platform === "darwin") {
+    return spawnSync("launchctl", ["print", `gui/${process.getuid()}/${paths.label}`])
+      .status === 0;
+  }
+  if (process.platform === "linux") {
+    return (
+      spawnSync("systemctl", [
+        "--user",
+        "is-enabled",
+        "token-usage.timer",
+      ]).status === 0
+    );
+  }
+  if (process.platform === "win32") {
+    return (
+      spawnSync("schtasks", ["/Query", "/TN", paths.label]).status === 0
+    );
+  }
+  return false;
+}
+
+async function status() {
+  const config = await readJson(CONFIG_PATH, null);
+  const last = await readJson(STATUS_PATH, null);
+  console.log(`采集器版本：${VERSION}`);
+  console.log(`设备配对：${config?.deviceToken ? "已配对" : "未配对"}`);
+  console.log(`后台任务：${serviceStatus() ? "已安装" : "未安装"}`);
+  console.log(`最近同步：${last?.completedAt || "尚未同步"}`);
+  console.log(`数据目录：${DATA_DIR}`);
+}
+
+async function doctor() {
+  const codexPath = path.join(HOME_DIR, ".codex", "sessions");
+  const claudePath = path.join(HOME_DIR, ".claude", "projects");
+  console.log(`Node.js：${process.version}`);
+  console.log(`系统：${platform()}-${arch()}`);
+  console.log(`Codex 日志：${existsSync(codexPath) ? "已发现" : "未发现"}`);
+  console.log(`Claude Code 日志：${existsSync(claudePath) ? "已发现" : "未发现"}`);
+  await status();
+}
+
+function privacy() {
+  console.log("词元用量采集器隐私边界");
+  console.log("- 上传：Token 数量、工具、模型、时间、随机设备标识和同步状态");
+  console.log("- 不上传：提示词、回复、代码、文件正文、项目名和本机文件路径");
+  console.log("- 不上传：API Key、Cookie、密码、OAuth Token 和账号额度凭证");
+  console.log(`- 本地配置：${DATA_DIR}`);
+}
+
+function help() {
+  console.log(`词元用量采集器 ${VERSION}
+
+用法：
+  token-usage pair --code ABCD-EFGH
+  token-usage run --once
+  token-usage preview
+  token-usage status
+  token-usage doctor
+  token-usage privacy
+  token-usage data
+  token-usage service install|status|uninstall
+`);
+}
+
+async function main() {
+  const [command = "help", ...args] = process.argv.slice(2);
+  if (command === "pair" || command === "connect") {
+    await pair(args);
+  } else if (command === "run" || command === "upload") {
+    await runOnce();
+  } else if (command === "preview") {
+    await preview();
+  } else if (command === "status") {
+    await status();
+  } else if (command === "doctor") {
+    await doctor();
+  } else if (command === "privacy") {
+    privacy();
+  } else if (command === "data") {
+    console.log(DATA_DIR);
+  } else if (command === "service") {
+    if (args[0] === "install") await installService();
+    else if (args[0] === "uninstall") await uninstallService();
+    else await status();
+  } else {
+    help();
+  }
+}
+
+const invokedPath = process.argv[1] ? pathToFileURL(path.resolve(process.argv[1])).href : "";
+if (import.meta.url === invokedPath) {
+  main().catch(async (error) => {
+    const message = error instanceof Error ? error.message : String(error);
+    await mkdir(DATA_DIR, { recursive: true }).catch(() => {});
+    await writeFile(
+      STATUS_PATH,
+      `${JSON.stringify(
+        {
+          ok: false,
+          failedAt: new Date().toISOString(),
+          message,
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    ).catch(() => {});
+    console.error(`错误：${message}`);
+    process.exitCode = 1;
+  });
+}

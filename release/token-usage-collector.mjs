@@ -1,0 +1,2623 @@
+#!/usr/bin/env node
+
+// src/token-usage-collector.mjs
+import {
+  chmod,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile
+} from "node:fs/promises";
+import { createReadStream, existsSync } from "node:fs";
+import { homedir, hostname, platform, arch } from "node:os";
+import path from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { execFileSync, spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+
+// ../../node_modules/.pnpm/@streamparser+json@0.0.22/node_modules/@streamparser/json/dist/mjs/utils/utf-8.js
+var charset;
+(function(charset2) {
+  charset2[charset2["BACKSPACE"] = 8] = "BACKSPACE";
+  charset2[charset2["FORM_FEED"] = 12] = "FORM_FEED";
+  charset2[charset2["NEWLINE"] = 10] = "NEWLINE";
+  charset2[charset2["CARRIAGE_RETURN"] = 13] = "CARRIAGE_RETURN";
+  charset2[charset2["TAB"] = 9] = "TAB";
+  charset2[charset2["SPACE"] = 32] = "SPACE";
+  charset2[charset2["EXCLAMATION_MARK"] = 33] = "EXCLAMATION_MARK";
+  charset2[charset2["QUOTATION_MARK"] = 34] = "QUOTATION_MARK";
+  charset2[charset2["NUMBER_SIGN"] = 35] = "NUMBER_SIGN";
+  charset2[charset2["DOLLAR_SIGN"] = 36] = "DOLLAR_SIGN";
+  charset2[charset2["PERCENT_SIGN"] = 37] = "PERCENT_SIGN";
+  charset2[charset2["AMPERSAND"] = 38] = "AMPERSAND";
+  charset2[charset2["APOSTROPHE"] = 39] = "APOSTROPHE";
+  charset2[charset2["LEFT_PARENTHESIS"] = 40] = "LEFT_PARENTHESIS";
+  charset2[charset2["RIGHT_PARENTHESIS"] = 41] = "RIGHT_PARENTHESIS";
+  charset2[charset2["ASTERISK"] = 42] = "ASTERISK";
+  charset2[charset2["PLUS_SIGN"] = 43] = "PLUS_SIGN";
+  charset2[charset2["COMMA"] = 44] = "COMMA";
+  charset2[charset2["HYPHEN_MINUS"] = 45] = "HYPHEN_MINUS";
+  charset2[charset2["FULL_STOP"] = 46] = "FULL_STOP";
+  charset2[charset2["SOLIDUS"] = 47] = "SOLIDUS";
+  charset2[charset2["DIGIT_ZERO"] = 48] = "DIGIT_ZERO";
+  charset2[charset2["DIGIT_ONE"] = 49] = "DIGIT_ONE";
+  charset2[charset2["DIGIT_TWO"] = 50] = "DIGIT_TWO";
+  charset2[charset2["DIGIT_THREE"] = 51] = "DIGIT_THREE";
+  charset2[charset2["DIGIT_FOUR"] = 52] = "DIGIT_FOUR";
+  charset2[charset2["DIGIT_FIVE"] = 53] = "DIGIT_FIVE";
+  charset2[charset2["DIGIT_SIX"] = 54] = "DIGIT_SIX";
+  charset2[charset2["DIGIT_SEVEN"] = 55] = "DIGIT_SEVEN";
+  charset2[charset2["DIGIT_EIGHT"] = 56] = "DIGIT_EIGHT";
+  charset2[charset2["DIGIT_NINE"] = 57] = "DIGIT_NINE";
+  charset2[charset2["COLON"] = 58] = "COLON";
+  charset2[charset2["SEMICOLON"] = 59] = "SEMICOLON";
+  charset2[charset2["LESS_THAN_SIGN"] = 60] = "LESS_THAN_SIGN";
+  charset2[charset2["EQUALS_SIGN"] = 61] = "EQUALS_SIGN";
+  charset2[charset2["GREATER_THAN_SIGN"] = 62] = "GREATER_THAN_SIGN";
+  charset2[charset2["QUESTION_MARK"] = 63] = "QUESTION_MARK";
+  charset2[charset2["COMMERCIAL_AT"] = 64] = "COMMERCIAL_AT";
+  charset2[charset2["LATIN_CAPITAL_LETTER_A"] = 65] = "LATIN_CAPITAL_LETTER_A";
+  charset2[charset2["LATIN_CAPITAL_LETTER_B"] = 66] = "LATIN_CAPITAL_LETTER_B";
+  charset2[charset2["LATIN_CAPITAL_LETTER_C"] = 67] = "LATIN_CAPITAL_LETTER_C";
+  charset2[charset2["LATIN_CAPITAL_LETTER_D"] = 68] = "LATIN_CAPITAL_LETTER_D";
+  charset2[charset2["LATIN_CAPITAL_LETTER_E"] = 69] = "LATIN_CAPITAL_LETTER_E";
+  charset2[charset2["LATIN_CAPITAL_LETTER_F"] = 70] = "LATIN_CAPITAL_LETTER_F";
+  charset2[charset2["LATIN_CAPITAL_LETTER_G"] = 71] = "LATIN_CAPITAL_LETTER_G";
+  charset2[charset2["LATIN_CAPITAL_LETTER_H"] = 72] = "LATIN_CAPITAL_LETTER_H";
+  charset2[charset2["LATIN_CAPITAL_LETTER_I"] = 73] = "LATIN_CAPITAL_LETTER_I";
+  charset2[charset2["LATIN_CAPITAL_LETTER_J"] = 74] = "LATIN_CAPITAL_LETTER_J";
+  charset2[charset2["LATIN_CAPITAL_LETTER_K"] = 75] = "LATIN_CAPITAL_LETTER_K";
+  charset2[charset2["LATIN_CAPITAL_LETTER_L"] = 76] = "LATIN_CAPITAL_LETTER_L";
+  charset2[charset2["LATIN_CAPITAL_LETTER_M"] = 77] = "LATIN_CAPITAL_LETTER_M";
+  charset2[charset2["LATIN_CAPITAL_LETTER_N"] = 78] = "LATIN_CAPITAL_LETTER_N";
+  charset2[charset2["LATIN_CAPITAL_LETTER_O"] = 79] = "LATIN_CAPITAL_LETTER_O";
+  charset2[charset2["LATIN_CAPITAL_LETTER_P"] = 80] = "LATIN_CAPITAL_LETTER_P";
+  charset2[charset2["LATIN_CAPITAL_LETTER_Q"] = 81] = "LATIN_CAPITAL_LETTER_Q";
+  charset2[charset2["LATIN_CAPITAL_LETTER_R"] = 82] = "LATIN_CAPITAL_LETTER_R";
+  charset2[charset2["LATIN_CAPITAL_LETTER_S"] = 83] = "LATIN_CAPITAL_LETTER_S";
+  charset2[charset2["LATIN_CAPITAL_LETTER_T"] = 84] = "LATIN_CAPITAL_LETTER_T";
+  charset2[charset2["LATIN_CAPITAL_LETTER_U"] = 85] = "LATIN_CAPITAL_LETTER_U";
+  charset2[charset2["LATIN_CAPITAL_LETTER_V"] = 86] = "LATIN_CAPITAL_LETTER_V";
+  charset2[charset2["LATIN_CAPITAL_LETTER_W"] = 87] = "LATIN_CAPITAL_LETTER_W";
+  charset2[charset2["LATIN_CAPITAL_LETTER_X"] = 88] = "LATIN_CAPITAL_LETTER_X";
+  charset2[charset2["LATIN_CAPITAL_LETTER_Y"] = 89] = "LATIN_CAPITAL_LETTER_Y";
+  charset2[charset2["LATIN_CAPITAL_LETTER_Z"] = 90] = "LATIN_CAPITAL_LETTER_Z";
+  charset2[charset2["LEFT_SQUARE_BRACKET"] = 91] = "LEFT_SQUARE_BRACKET";
+  charset2[charset2["REVERSE_SOLIDUS"] = 92] = "REVERSE_SOLIDUS";
+  charset2[charset2["RIGHT_SQUARE_BRACKET"] = 93] = "RIGHT_SQUARE_BRACKET";
+  charset2[charset2["CIRCUMFLEX_ACCENT"] = 94] = "CIRCUMFLEX_ACCENT";
+  charset2[charset2["LOW_LINE"] = 95] = "LOW_LINE";
+  charset2[charset2["GRAVE_ACCENT"] = 96] = "GRAVE_ACCENT";
+  charset2[charset2["LATIN_SMALL_LETTER_A"] = 97] = "LATIN_SMALL_LETTER_A";
+  charset2[charset2["LATIN_SMALL_LETTER_B"] = 98] = "LATIN_SMALL_LETTER_B";
+  charset2[charset2["LATIN_SMALL_LETTER_C"] = 99] = "LATIN_SMALL_LETTER_C";
+  charset2[charset2["LATIN_SMALL_LETTER_D"] = 100] = "LATIN_SMALL_LETTER_D";
+  charset2[charset2["LATIN_SMALL_LETTER_E"] = 101] = "LATIN_SMALL_LETTER_E";
+  charset2[charset2["LATIN_SMALL_LETTER_F"] = 102] = "LATIN_SMALL_LETTER_F";
+  charset2[charset2["LATIN_SMALL_LETTER_G"] = 103] = "LATIN_SMALL_LETTER_G";
+  charset2[charset2["LATIN_SMALL_LETTER_H"] = 104] = "LATIN_SMALL_LETTER_H";
+  charset2[charset2["LATIN_SMALL_LETTER_I"] = 105] = "LATIN_SMALL_LETTER_I";
+  charset2[charset2["LATIN_SMALL_LETTER_J"] = 106] = "LATIN_SMALL_LETTER_J";
+  charset2[charset2["LATIN_SMALL_LETTER_K"] = 107] = "LATIN_SMALL_LETTER_K";
+  charset2[charset2["LATIN_SMALL_LETTER_L"] = 108] = "LATIN_SMALL_LETTER_L";
+  charset2[charset2["LATIN_SMALL_LETTER_M"] = 109] = "LATIN_SMALL_LETTER_M";
+  charset2[charset2["LATIN_SMALL_LETTER_N"] = 110] = "LATIN_SMALL_LETTER_N";
+  charset2[charset2["LATIN_SMALL_LETTER_O"] = 111] = "LATIN_SMALL_LETTER_O";
+  charset2[charset2["LATIN_SMALL_LETTER_P"] = 112] = "LATIN_SMALL_LETTER_P";
+  charset2[charset2["LATIN_SMALL_LETTER_Q"] = 113] = "LATIN_SMALL_LETTER_Q";
+  charset2[charset2["LATIN_SMALL_LETTER_R"] = 114] = "LATIN_SMALL_LETTER_R";
+  charset2[charset2["LATIN_SMALL_LETTER_S"] = 115] = "LATIN_SMALL_LETTER_S";
+  charset2[charset2["LATIN_SMALL_LETTER_T"] = 116] = "LATIN_SMALL_LETTER_T";
+  charset2[charset2["LATIN_SMALL_LETTER_U"] = 117] = "LATIN_SMALL_LETTER_U";
+  charset2[charset2["LATIN_SMALL_LETTER_V"] = 118] = "LATIN_SMALL_LETTER_V";
+  charset2[charset2["LATIN_SMALL_LETTER_W"] = 119] = "LATIN_SMALL_LETTER_W";
+  charset2[charset2["LATIN_SMALL_LETTER_X"] = 120] = "LATIN_SMALL_LETTER_X";
+  charset2[charset2["LATIN_SMALL_LETTER_Y"] = 121] = "LATIN_SMALL_LETTER_Y";
+  charset2[charset2["LATIN_SMALL_LETTER_Z"] = 122] = "LATIN_SMALL_LETTER_Z";
+  charset2[charset2["LEFT_CURLY_BRACKET"] = 123] = "LEFT_CURLY_BRACKET";
+  charset2[charset2["VERTICAL_LINE"] = 124] = "VERTICAL_LINE";
+  charset2[charset2["RIGHT_CURLY_BRACKET"] = 125] = "RIGHT_CURLY_BRACKET";
+  charset2[charset2["TILDE"] = 126] = "TILDE";
+})(charset || (charset = {}));
+var escapedSequences = {
+  [charset.QUOTATION_MARK]: charset.QUOTATION_MARK,
+  [charset.REVERSE_SOLIDUS]: charset.REVERSE_SOLIDUS,
+  [charset.SOLIDUS]: charset.SOLIDUS,
+  [charset.LATIN_SMALL_LETTER_B]: charset.BACKSPACE,
+  [charset.LATIN_SMALL_LETTER_F]: charset.FORM_FEED,
+  [charset.LATIN_SMALL_LETTER_N]: charset.NEWLINE,
+  [charset.LATIN_SMALL_LETTER_R]: charset.CARRIAGE_RETURN,
+  [charset.LATIN_SMALL_LETTER_T]: charset.TAB
+};
+
+// ../../node_modules/.pnpm/@streamparser+json@0.0.22/node_modules/@streamparser/json/dist/mjs/utils/bufferedString.js
+var NonBufferedString = class {
+  constructor() {
+    this.decoder = new TextDecoder("utf-8");
+    this.strings = [];
+    this.byteLength = 0;
+  }
+  appendChar(char) {
+    this.strings.push(String.fromCharCode(char));
+    this.byteLength += 1;
+  }
+  appendBuf(buf, start = 0, end = buf.length) {
+    this.strings.push(this.decoder.decode(buf.subarray(start, end)));
+    this.byteLength += end - start;
+  }
+  reset() {
+    this.strings = [];
+    this.byteLength = 0;
+  }
+  toString() {
+    return this.strings.join("");
+  }
+};
+var BufferedString = class {
+  constructor(bufferSize) {
+    this.decoder = new TextDecoder("utf-8");
+    this.bufferOffset = 0;
+    this.string = "";
+    this.byteLength = 0;
+    this.buffer = new Uint8Array(bufferSize);
+  }
+  appendChar(char) {
+    if (this.bufferOffset >= this.buffer.length)
+      this.flushStringBuffer();
+    this.buffer[this.bufferOffset++] = char;
+    this.byteLength += 1;
+  }
+  appendBuf(buf, start = 0, end = buf.length) {
+    const size = end - start;
+    if (this.bufferOffset + size > this.buffer.length)
+      this.flushStringBuffer();
+    this.buffer.set(buf.subarray(start, end), this.bufferOffset);
+    this.bufferOffset += size;
+    this.byteLength += size;
+  }
+  flushStringBuffer() {
+    this.string += this.decoder.decode(this.buffer.subarray(0, this.bufferOffset));
+    this.bufferOffset = 0;
+  }
+  reset() {
+    this.string = "";
+    this.bufferOffset = 0;
+    this.byteLength = 0;
+  }
+  toString() {
+    this.flushStringBuffer();
+    return this.string;
+  }
+};
+
+// ../../node_modules/.pnpm/@streamparser+json@0.0.22/node_modules/@streamparser/json/dist/mjs/utils/types/tokenType.js
+var TokenType;
+(function(TokenType2) {
+  TokenType2[TokenType2["LEFT_BRACE"] = 0] = "LEFT_BRACE";
+  TokenType2[TokenType2["RIGHT_BRACE"] = 1] = "RIGHT_BRACE";
+  TokenType2[TokenType2["LEFT_BRACKET"] = 2] = "LEFT_BRACKET";
+  TokenType2[TokenType2["RIGHT_BRACKET"] = 3] = "RIGHT_BRACKET";
+  TokenType2[TokenType2["COLON"] = 4] = "COLON";
+  TokenType2[TokenType2["COMMA"] = 5] = "COMMA";
+  TokenType2[TokenType2["TRUE"] = 6] = "TRUE";
+  TokenType2[TokenType2["FALSE"] = 7] = "FALSE";
+  TokenType2[TokenType2["NULL"] = 8] = "NULL";
+  TokenType2[TokenType2["STRING"] = 9] = "STRING";
+  TokenType2[TokenType2["NUMBER"] = 10] = "NUMBER";
+  TokenType2[TokenType2["SEPARATOR"] = 11] = "SEPARATOR";
+})(TokenType || (TokenType = {}));
+var tokenType_default = TokenType;
+
+// ../../node_modules/.pnpm/@streamparser+json@0.0.22/node_modules/@streamparser/json/dist/mjs/tokenizer.js
+var TokenizerStates;
+(function(TokenizerStates2) {
+  TokenizerStates2[TokenizerStates2["START"] = 0] = "START";
+  TokenizerStates2[TokenizerStates2["ENDED"] = 1] = "ENDED";
+  TokenizerStates2[TokenizerStates2["ERROR"] = 2] = "ERROR";
+  TokenizerStates2[TokenizerStates2["TRUE1"] = 3] = "TRUE1";
+  TokenizerStates2[TokenizerStates2["TRUE2"] = 4] = "TRUE2";
+  TokenizerStates2[TokenizerStates2["TRUE3"] = 5] = "TRUE3";
+  TokenizerStates2[TokenizerStates2["FALSE1"] = 6] = "FALSE1";
+  TokenizerStates2[TokenizerStates2["FALSE2"] = 7] = "FALSE2";
+  TokenizerStates2[TokenizerStates2["FALSE3"] = 8] = "FALSE3";
+  TokenizerStates2[TokenizerStates2["FALSE4"] = 9] = "FALSE4";
+  TokenizerStates2[TokenizerStates2["NULL1"] = 10] = "NULL1";
+  TokenizerStates2[TokenizerStates2["NULL2"] = 11] = "NULL2";
+  TokenizerStates2[TokenizerStates2["NULL3"] = 12] = "NULL3";
+  TokenizerStates2[TokenizerStates2["STRING_DEFAULT"] = 13] = "STRING_DEFAULT";
+  TokenizerStates2[TokenizerStates2["STRING_AFTER_BACKSLASH"] = 14] = "STRING_AFTER_BACKSLASH";
+  TokenizerStates2[TokenizerStates2["STRING_UNICODE_DIGIT_1"] = 15] = "STRING_UNICODE_DIGIT_1";
+  TokenizerStates2[TokenizerStates2["STRING_UNICODE_DIGIT_2"] = 16] = "STRING_UNICODE_DIGIT_2";
+  TokenizerStates2[TokenizerStates2["STRING_UNICODE_DIGIT_3"] = 17] = "STRING_UNICODE_DIGIT_3";
+  TokenizerStates2[TokenizerStates2["STRING_UNICODE_DIGIT_4"] = 18] = "STRING_UNICODE_DIGIT_4";
+  TokenizerStates2[TokenizerStates2["STRING_INCOMPLETE_CHAR"] = 19] = "STRING_INCOMPLETE_CHAR";
+  TokenizerStates2[TokenizerStates2["NUMBER_AFTER_INITIAL_MINUS"] = 20] = "NUMBER_AFTER_INITIAL_MINUS";
+  TokenizerStates2[TokenizerStates2["NUMBER_AFTER_INITIAL_ZERO"] = 21] = "NUMBER_AFTER_INITIAL_ZERO";
+  TokenizerStates2[TokenizerStates2["NUMBER_AFTER_INITIAL_NON_ZERO"] = 22] = "NUMBER_AFTER_INITIAL_NON_ZERO";
+  TokenizerStates2[TokenizerStates2["NUMBER_AFTER_FULL_STOP"] = 23] = "NUMBER_AFTER_FULL_STOP";
+  TokenizerStates2[TokenizerStates2["NUMBER_AFTER_DECIMAL"] = 24] = "NUMBER_AFTER_DECIMAL";
+  TokenizerStates2[TokenizerStates2["NUMBER_AFTER_E"] = 25] = "NUMBER_AFTER_E";
+  TokenizerStates2[TokenizerStates2["NUMBER_AFTER_E_AND_SIGN"] = 26] = "NUMBER_AFTER_E_AND_SIGN";
+  TokenizerStates2[TokenizerStates2["NUMBER_AFTER_E_AND_DIGIT"] = 27] = "NUMBER_AFTER_E_AND_DIGIT";
+  TokenizerStates2[TokenizerStates2["SEPARATOR"] = 28] = "SEPARATOR";
+  TokenizerStates2[TokenizerStates2["BOM_OR_START"] = 29] = "BOM_OR_START";
+  TokenizerStates2[TokenizerStates2["BOM"] = 30] = "BOM";
+})(TokenizerStates || (TokenizerStates = {}));
+function TokenizerStateToString(tokenizerState) {
+  return [
+    "START",
+    "ENDED",
+    "ERROR",
+    "TRUE1",
+    "TRUE2",
+    "TRUE3",
+    "FALSE1",
+    "FALSE2",
+    "FALSE3",
+    "FALSE4",
+    "NULL1",
+    "NULL2",
+    "NULL3",
+    "STRING_DEFAULT",
+    "STRING_AFTER_BACKSLASH",
+    "STRING_UNICODE_DIGIT_1",
+    "STRING_UNICODE_DIGIT_2",
+    "STRING_UNICODE_DIGIT_3",
+    "STRING_UNICODE_DIGIT_4",
+    "STRING_INCOMPLETE_CHAR",
+    "NUMBER_AFTER_INITIAL_MINUS",
+    "NUMBER_AFTER_INITIAL_ZERO",
+    "NUMBER_AFTER_INITIAL_NON_ZERO",
+    "NUMBER_AFTER_FULL_STOP",
+    "NUMBER_AFTER_DECIMAL",
+    "NUMBER_AFTER_E",
+    "NUMBER_AFTER_E_AND_SIGN",
+    "NUMBER_AFTER_E_AND_DIGIT",
+    "SEPARATOR",
+    "BOM_OR_START",
+    "BOM"
+  ][tokenizerState];
+}
+var defaultOpts = {
+  stringBufferSize: 0,
+  numberBufferSize: 0,
+  separator: void 0,
+  emitPartialTokens: false
+};
+var TokenizerError = class _TokenizerError extends Error {
+  constructor(message) {
+    super(message);
+    Object.setPrototypeOf(this, _TokenizerError.prototype);
+  }
+};
+var Tokenizer = class {
+  constructor(opts) {
+    this.state = TokenizerStates.BOM_OR_START;
+    this.bomIndex = 0;
+    this.separatorIndex = 0;
+    this.escapedCharsByteLength = 0;
+    this.bytes_remaining = 0;
+    this.bytes_in_sequence = 0;
+    this.char_split_buffer = new Uint8Array(4);
+    this.encoder = new TextEncoder();
+    this.offset = -1;
+    opts = Object.assign(Object.assign({}, defaultOpts), opts);
+    this.emitPartialTokens = opts.emitPartialTokens === true;
+    this.bufferedString = opts.stringBufferSize && opts.stringBufferSize > 4 ? new BufferedString(opts.stringBufferSize) : new NonBufferedString();
+    this.bufferedNumber = opts.numberBufferSize && opts.numberBufferSize > 0 ? new BufferedString(opts.numberBufferSize) : new NonBufferedString();
+    this.separator = opts.separator;
+    this.separatorBytes = opts.separator ? this.encoder.encode(opts.separator) : void 0;
+  }
+  get isEnded() {
+    return this.state === TokenizerStates.ENDED;
+  }
+  write(input) {
+    try {
+      let buffer;
+      if (input instanceof Uint8Array) {
+        buffer = input;
+      } else if (typeof input === "string") {
+        buffer = this.encoder.encode(input);
+      } else if (Array.isArray(input)) {
+        buffer = Uint8Array.from(input);
+      } else if (ArrayBuffer.isView(input)) {
+        buffer = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+      } else {
+        throw new TypeError("Unexpected type. The `write` function only accepts Arrays, TypedArrays and Strings.");
+      }
+      for (let i = 0; i < buffer.length; i += 1) {
+        const n = buffer[i];
+        switch (this.state) {
+          // @ts-expect-error fall through case
+          case TokenizerStates.BOM_OR_START:
+            if (input instanceof Uint8Array && n === 239) {
+              this.bom = [239, 187, 191];
+              this.bomIndex += 1;
+              this.state = TokenizerStates.BOM;
+              continue;
+            }
+            if (input instanceof Uint16Array) {
+              if (n === 254) {
+                this.bom = [254, 255];
+                this.bomIndex += 1;
+                this.state = TokenizerStates.BOM;
+                continue;
+              }
+              if (n === 255) {
+                this.bom = [255, 254];
+                this.bomIndex += 1;
+                this.state = TokenizerStates.BOM;
+                continue;
+              }
+            }
+            if (input instanceof Uint32Array) {
+              if (n === 0) {
+                this.bom = [0, 0, 254, 255];
+                this.bomIndex += 1;
+                this.state = TokenizerStates.BOM;
+                continue;
+              }
+              if (n === 255) {
+                this.bom = [255, 254, 0, 0];
+                this.bomIndex += 1;
+                this.state = TokenizerStates.BOM;
+                continue;
+              }
+            }
+          // eslint-disable-next-line no-fallthrough
+          case TokenizerStates.START:
+            this.offset += 1;
+            if (this.separatorBytes && n === this.separatorBytes[0]) {
+              if (this.separatorBytes.length === 1) {
+                this.state = TokenizerStates.START;
+                this.onToken({
+                  token: tokenType_default.SEPARATOR,
+                  value: this.separator,
+                  offset: this.offset + this.separatorBytes.length - 1
+                });
+                continue;
+              }
+              this.state = TokenizerStates.SEPARATOR;
+              continue;
+            }
+            if (n === charset.SPACE || n === charset.NEWLINE || n === charset.CARRIAGE_RETURN || n === charset.TAB) {
+              continue;
+            }
+            if (n === charset.LEFT_CURLY_BRACKET) {
+              this.onToken({
+                token: tokenType_default.LEFT_BRACE,
+                value: "{",
+                offset: this.offset
+              });
+              continue;
+            }
+            if (n === charset.RIGHT_CURLY_BRACKET) {
+              this.onToken({
+                token: tokenType_default.RIGHT_BRACE,
+                value: "}",
+                offset: this.offset
+              });
+              continue;
+            }
+            if (n === charset.LEFT_SQUARE_BRACKET) {
+              this.onToken({
+                token: tokenType_default.LEFT_BRACKET,
+                value: "[",
+                offset: this.offset
+              });
+              continue;
+            }
+            if (n === charset.RIGHT_SQUARE_BRACKET) {
+              this.onToken({
+                token: tokenType_default.RIGHT_BRACKET,
+                value: "]",
+                offset: this.offset
+              });
+              continue;
+            }
+            if (n === charset.COLON) {
+              this.onToken({
+                token: tokenType_default.COLON,
+                value: ":",
+                offset: this.offset
+              });
+              continue;
+            }
+            if (n === charset.COMMA) {
+              this.onToken({
+                token: tokenType_default.COMMA,
+                value: ",",
+                offset: this.offset
+              });
+              continue;
+            }
+            if (n === charset.LATIN_SMALL_LETTER_T) {
+              this.state = TokenizerStates.TRUE1;
+              continue;
+            }
+            if (n === charset.LATIN_SMALL_LETTER_F) {
+              this.state = TokenizerStates.FALSE1;
+              continue;
+            }
+            if (n === charset.LATIN_SMALL_LETTER_N) {
+              this.state = TokenizerStates.NULL1;
+              continue;
+            }
+            if (n === charset.QUOTATION_MARK) {
+              this.bufferedString.reset();
+              this.escapedCharsByteLength = 0;
+              this.state = TokenizerStates.STRING_DEFAULT;
+              continue;
+            }
+            if (n >= charset.DIGIT_ONE && n <= charset.DIGIT_NINE) {
+              this.bufferedNumber.reset();
+              this.bufferedNumber.appendChar(n);
+              this.state = TokenizerStates.NUMBER_AFTER_INITIAL_NON_ZERO;
+              continue;
+            }
+            if (n === charset.DIGIT_ZERO) {
+              this.bufferedNumber.reset();
+              this.bufferedNumber.appendChar(n);
+              this.state = TokenizerStates.NUMBER_AFTER_INITIAL_ZERO;
+              continue;
+            }
+            if (n === charset.HYPHEN_MINUS) {
+              this.bufferedNumber.reset();
+              this.bufferedNumber.appendChar(n);
+              this.state = TokenizerStates.NUMBER_AFTER_INITIAL_MINUS;
+              continue;
+            }
+            break;
+          // STRING
+          case TokenizerStates.STRING_DEFAULT:
+            if (n === charset.QUOTATION_MARK) {
+              const string = this.bufferedString.toString();
+              this.state = TokenizerStates.START;
+              this.onToken({
+                token: tokenType_default.STRING,
+                value: string,
+                offset: this.offset
+              });
+              this.offset += this.escapedCharsByteLength + this.bufferedString.byteLength + 1;
+              continue;
+            }
+            if (n === charset.REVERSE_SOLIDUS) {
+              this.state = TokenizerStates.STRING_AFTER_BACKSLASH;
+              continue;
+            }
+            if (n >= 128) {
+              if (n >= 194 && n <= 223) {
+                this.bytes_in_sequence = 2;
+              } else if (n <= 239) {
+                this.bytes_in_sequence = 3;
+              } else {
+                this.bytes_in_sequence = 4;
+              }
+              if (this.bytes_in_sequence <= buffer.length - i) {
+                this.bufferedString.appendBuf(buffer, i, i + this.bytes_in_sequence);
+                i += this.bytes_in_sequence - 1;
+                continue;
+              }
+              this.bytes_remaining = i + this.bytes_in_sequence - buffer.length;
+              this.char_split_buffer.set(buffer.subarray(i));
+              i = buffer.length - 1;
+              this.state = TokenizerStates.STRING_INCOMPLETE_CHAR;
+              continue;
+            }
+            if (n >= charset.SPACE) {
+              this.bufferedString.appendChar(n);
+              continue;
+            }
+            break;
+          case TokenizerStates.STRING_INCOMPLETE_CHAR:
+            this.char_split_buffer.set(buffer.subarray(i, i + this.bytes_remaining), this.bytes_in_sequence - this.bytes_remaining);
+            this.bufferedString.appendBuf(this.char_split_buffer, 0, this.bytes_in_sequence);
+            i = this.bytes_remaining - 1;
+            this.state = TokenizerStates.STRING_DEFAULT;
+            continue;
+          case TokenizerStates.STRING_AFTER_BACKSLASH:
+            const controlChar = escapedSequences[n];
+            if (controlChar) {
+              this.bufferedString.appendChar(controlChar);
+              this.escapedCharsByteLength += 1;
+              this.state = TokenizerStates.STRING_DEFAULT;
+              continue;
+            }
+            if (n === charset.LATIN_SMALL_LETTER_U) {
+              this.unicode = "";
+              this.state = TokenizerStates.STRING_UNICODE_DIGIT_1;
+              continue;
+            }
+            break;
+          case TokenizerStates.STRING_UNICODE_DIGIT_1:
+          case TokenizerStates.STRING_UNICODE_DIGIT_2:
+          case TokenizerStates.STRING_UNICODE_DIGIT_3:
+            if (n >= charset.DIGIT_ZERO && n <= charset.DIGIT_NINE || n >= charset.LATIN_CAPITAL_LETTER_A && n <= charset.LATIN_CAPITAL_LETTER_F || n >= charset.LATIN_SMALL_LETTER_A && n <= charset.LATIN_SMALL_LETTER_F) {
+              this.unicode += String.fromCharCode(n);
+              this.state += 1;
+              continue;
+            }
+            break;
+          case TokenizerStates.STRING_UNICODE_DIGIT_4:
+            if (n >= charset.DIGIT_ZERO && n <= charset.DIGIT_NINE || n >= charset.LATIN_CAPITAL_LETTER_A && n <= charset.LATIN_CAPITAL_LETTER_F || n >= charset.LATIN_SMALL_LETTER_A && n <= charset.LATIN_SMALL_LETTER_F) {
+              const intVal = parseInt(this.unicode + String.fromCharCode(n), 16);
+              let unicodeString;
+              if (this.highSurrogate === void 0) {
+                if (intVal >= 55296 && intVal <= 56319) {
+                  this.highSurrogate = intVal;
+                  this.state = TokenizerStates.STRING_DEFAULT;
+                  continue;
+                } else {
+                  unicodeString = String.fromCharCode(intVal);
+                }
+              } else {
+                if (intVal >= 56320 && intVal <= 57343) {
+                  unicodeString = String.fromCharCode(this.highSurrogate, intVal);
+                } else {
+                  unicodeString = String.fromCharCode(this.highSurrogate);
+                }
+                this.highSurrogate = void 0;
+              }
+              const unicodeBuffer = this.encoder.encode(unicodeString);
+              this.bufferedString.appendBuf(unicodeBuffer);
+              this.escapedCharsByteLength += 6 - unicodeBuffer.byteLength;
+              this.state = TokenizerStates.STRING_DEFAULT;
+              continue;
+            }
+            break;
+          // Number
+          case TokenizerStates.NUMBER_AFTER_INITIAL_MINUS:
+            if (n === charset.DIGIT_ZERO) {
+              this.bufferedNumber.appendChar(n);
+              this.state = TokenizerStates.NUMBER_AFTER_INITIAL_ZERO;
+              continue;
+            }
+            if (n >= charset.DIGIT_ONE && n <= charset.DIGIT_NINE) {
+              this.bufferedNumber.appendChar(n);
+              this.state = TokenizerStates.NUMBER_AFTER_INITIAL_NON_ZERO;
+              continue;
+            }
+            break;
+          case TokenizerStates.NUMBER_AFTER_INITIAL_ZERO:
+            if (n === charset.FULL_STOP) {
+              this.bufferedNumber.appendChar(n);
+              this.state = TokenizerStates.NUMBER_AFTER_FULL_STOP;
+              continue;
+            }
+            if (n === charset.LATIN_SMALL_LETTER_E || n === charset.LATIN_CAPITAL_LETTER_E) {
+              this.bufferedNumber.appendChar(n);
+              this.state = TokenizerStates.NUMBER_AFTER_E;
+              continue;
+            }
+            i -= 1;
+            this.state = TokenizerStates.START;
+            this.emitNumber();
+            continue;
+          case TokenizerStates.NUMBER_AFTER_INITIAL_NON_ZERO:
+            if (n >= charset.DIGIT_ZERO && n <= charset.DIGIT_NINE) {
+              this.bufferedNumber.appendChar(n);
+              continue;
+            }
+            if (n === charset.FULL_STOP) {
+              this.bufferedNumber.appendChar(n);
+              this.state = TokenizerStates.NUMBER_AFTER_FULL_STOP;
+              continue;
+            }
+            if (n === charset.LATIN_SMALL_LETTER_E || n === charset.LATIN_CAPITAL_LETTER_E) {
+              this.bufferedNumber.appendChar(n);
+              this.state = TokenizerStates.NUMBER_AFTER_E;
+              continue;
+            }
+            i -= 1;
+            this.state = TokenizerStates.START;
+            this.emitNumber();
+            continue;
+          case TokenizerStates.NUMBER_AFTER_FULL_STOP:
+            if (n >= charset.DIGIT_ZERO && n <= charset.DIGIT_NINE) {
+              this.bufferedNumber.appendChar(n);
+              this.state = TokenizerStates.NUMBER_AFTER_DECIMAL;
+              continue;
+            }
+            break;
+          case TokenizerStates.NUMBER_AFTER_DECIMAL:
+            if (n >= charset.DIGIT_ZERO && n <= charset.DIGIT_NINE) {
+              this.bufferedNumber.appendChar(n);
+              continue;
+            }
+            if (n === charset.LATIN_SMALL_LETTER_E || n === charset.LATIN_CAPITAL_LETTER_E) {
+              this.bufferedNumber.appendChar(n);
+              this.state = TokenizerStates.NUMBER_AFTER_E;
+              continue;
+            }
+            i -= 1;
+            this.state = TokenizerStates.START;
+            this.emitNumber();
+            continue;
+          // @ts-expect-error fall through case
+          case TokenizerStates.NUMBER_AFTER_E:
+            if (n === charset.PLUS_SIGN || n === charset.HYPHEN_MINUS) {
+              this.bufferedNumber.appendChar(n);
+              this.state = TokenizerStates.NUMBER_AFTER_E_AND_SIGN;
+              continue;
+            }
+          // eslint-disable-next-line no-fallthrough
+          case TokenizerStates.NUMBER_AFTER_E_AND_SIGN:
+            if (n >= charset.DIGIT_ZERO && n <= charset.DIGIT_NINE) {
+              this.bufferedNumber.appendChar(n);
+              this.state = TokenizerStates.NUMBER_AFTER_E_AND_DIGIT;
+              continue;
+            }
+            break;
+          case TokenizerStates.NUMBER_AFTER_E_AND_DIGIT:
+            if (n >= charset.DIGIT_ZERO && n <= charset.DIGIT_NINE) {
+              this.bufferedNumber.appendChar(n);
+              continue;
+            }
+            i -= 1;
+            this.state = TokenizerStates.START;
+            this.emitNumber();
+            continue;
+          // TRUE
+          case TokenizerStates.TRUE1:
+            if (n === charset.LATIN_SMALL_LETTER_R) {
+              this.state = TokenizerStates.TRUE2;
+              continue;
+            }
+            break;
+          case TokenizerStates.TRUE2:
+            if (n === charset.LATIN_SMALL_LETTER_U) {
+              this.state = TokenizerStates.TRUE3;
+              continue;
+            }
+            break;
+          case TokenizerStates.TRUE3:
+            if (n === charset.LATIN_SMALL_LETTER_E) {
+              this.state = TokenizerStates.START;
+              this.onToken({
+                token: tokenType_default.TRUE,
+                value: true,
+                offset: this.offset
+              });
+              this.offset += 3;
+              continue;
+            }
+            break;
+          // FALSE
+          case TokenizerStates.FALSE1:
+            if (n === charset.LATIN_SMALL_LETTER_A) {
+              this.state = TokenizerStates.FALSE2;
+              continue;
+            }
+            break;
+          case TokenizerStates.FALSE2:
+            if (n === charset.LATIN_SMALL_LETTER_L) {
+              this.state = TokenizerStates.FALSE3;
+              continue;
+            }
+            break;
+          case TokenizerStates.FALSE3:
+            if (n === charset.LATIN_SMALL_LETTER_S) {
+              this.state = TokenizerStates.FALSE4;
+              continue;
+            }
+            break;
+          case TokenizerStates.FALSE4:
+            if (n === charset.LATIN_SMALL_LETTER_E) {
+              this.state = TokenizerStates.START;
+              this.onToken({
+                token: tokenType_default.FALSE,
+                value: false,
+                offset: this.offset
+              });
+              this.offset += 4;
+              continue;
+            }
+            break;
+          // NULL
+          case TokenizerStates.NULL1:
+            if (n === charset.LATIN_SMALL_LETTER_U) {
+              this.state = TokenizerStates.NULL2;
+              continue;
+            }
+            break;
+          case TokenizerStates.NULL2:
+            if (n === charset.LATIN_SMALL_LETTER_L) {
+              this.state = TokenizerStates.NULL3;
+              continue;
+            }
+            break;
+          case TokenizerStates.NULL3:
+            if (n === charset.LATIN_SMALL_LETTER_L) {
+              this.state = TokenizerStates.START;
+              this.onToken({
+                token: tokenType_default.NULL,
+                value: null,
+                offset: this.offset
+              });
+              this.offset += 3;
+              continue;
+            }
+            break;
+          case TokenizerStates.SEPARATOR:
+            this.separatorIndex += 1;
+            if (!this.separatorBytes || n !== this.separatorBytes[this.separatorIndex]) {
+              break;
+            }
+            if (this.separatorIndex === this.separatorBytes.length - 1) {
+              this.state = TokenizerStates.START;
+              this.onToken({
+                token: tokenType_default.SEPARATOR,
+                value: this.separator,
+                offset: this.offset + this.separatorIndex
+              });
+              this.separatorIndex = 0;
+            }
+            continue;
+          // BOM support
+          case TokenizerStates.BOM:
+            if (n === this.bom[this.bomIndex]) {
+              if (this.bomIndex === this.bom.length - 1) {
+                this.state = TokenizerStates.START;
+                this.bom = void 0;
+                this.bomIndex = 0;
+                continue;
+              }
+              this.bomIndex += 1;
+              continue;
+            }
+            break;
+          case TokenizerStates.ENDED:
+            if (n === charset.SPACE || n === charset.NEWLINE || n === charset.CARRIAGE_RETURN || n === charset.TAB) {
+              continue;
+            }
+        }
+        throw new TokenizerError(`Unexpected "${String.fromCharCode(n)}" at position "${i}" in state ${TokenizerStateToString(this.state)}`);
+      }
+      if (this.emitPartialTokens) {
+        switch (this.state) {
+          case TokenizerStates.TRUE1:
+          case TokenizerStates.TRUE2:
+          case TokenizerStates.TRUE3:
+            this.onToken({
+              token: tokenType_default.TRUE,
+              value: true,
+              offset: this.offset,
+              partial: true
+            });
+            break;
+          case TokenizerStates.FALSE1:
+          case TokenizerStates.FALSE2:
+          case TokenizerStates.FALSE3:
+          case TokenizerStates.FALSE4:
+            this.onToken({
+              token: tokenType_default.FALSE,
+              value: false,
+              offset: this.offset,
+              partial: true
+            });
+            break;
+          case TokenizerStates.NULL1:
+          case TokenizerStates.NULL2:
+          case TokenizerStates.NULL3:
+            this.onToken({
+              token: tokenType_default.NULL,
+              value: null,
+              offset: this.offset,
+              partial: true
+            });
+            break;
+          case TokenizerStates.STRING_DEFAULT: {
+            const string = this.bufferedString.toString();
+            this.onToken({
+              token: tokenType_default.STRING,
+              value: string,
+              offset: this.offset,
+              partial: true
+            });
+            break;
+          }
+          case TokenizerStates.NUMBER_AFTER_INITIAL_ZERO:
+          case TokenizerStates.NUMBER_AFTER_INITIAL_NON_ZERO:
+          case TokenizerStates.NUMBER_AFTER_DECIMAL:
+          case TokenizerStates.NUMBER_AFTER_E_AND_DIGIT:
+            try {
+              this.onToken({
+                token: tokenType_default.NUMBER,
+                value: this.parseNumber(this.bufferedNumber.toString()),
+                offset: this.offset,
+                partial: true
+              });
+            } catch (_a) {
+            }
+        }
+      }
+    } catch (err) {
+      this.error(err);
+    }
+  }
+  emitNumber() {
+    this.onToken({
+      token: tokenType_default.NUMBER,
+      value: this.parseNumber(this.bufferedNumber.toString()),
+      offset: this.offset
+    });
+    this.offset += this.bufferedNumber.byteLength - 1;
+  }
+  parseNumber(numberStr) {
+    return Number(numberStr);
+  }
+  error(err) {
+    if (this.state !== TokenizerStates.ENDED) {
+      this.state = TokenizerStates.ERROR;
+    }
+    this.onError(err);
+  }
+  end() {
+    switch (this.state) {
+      case TokenizerStates.NUMBER_AFTER_INITIAL_ZERO:
+      case TokenizerStates.NUMBER_AFTER_INITIAL_NON_ZERO:
+      case TokenizerStates.NUMBER_AFTER_DECIMAL:
+      case TokenizerStates.NUMBER_AFTER_E_AND_DIGIT:
+        this.state = TokenizerStates.ENDED;
+        this.emitNumber();
+        this.onEnd();
+        break;
+      case TokenizerStates.BOM_OR_START:
+      case TokenizerStates.START:
+      case TokenizerStates.ERROR:
+      case TokenizerStates.SEPARATOR:
+        this.state = TokenizerStates.ENDED;
+        this.onEnd();
+        break;
+      default:
+        this.error(new TokenizerError(`Tokenizer ended in the middle of a token (state: ${TokenizerStateToString(this.state)}). Either not all the data was received or the data was invalid.`));
+    }
+  }
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  onToken(parsedToken) {
+    throw new TokenizerError(`Can't emit tokens before the "onToken" callback has been set up.`);
+  }
+  onError(err) {
+    throw err;
+  }
+  onEnd() {
+  }
+};
+
+// ../../node_modules/.pnpm/@streamparser+json@0.0.22/node_modules/@streamparser/json/dist/mjs/utils/types/stackElement.js
+var TokenParserMode;
+(function(TokenParserMode2) {
+  TokenParserMode2[TokenParserMode2["OBJECT"] = 0] = "OBJECT";
+  TokenParserMode2[TokenParserMode2["ARRAY"] = 1] = "ARRAY";
+})(TokenParserMode || (TokenParserMode = {}));
+
+// ../../node_modules/.pnpm/@streamparser+json@0.0.22/node_modules/@streamparser/json/dist/mjs/tokenparser.js
+var TokenParserState;
+(function(TokenParserState2) {
+  TokenParserState2[TokenParserState2["VALUE"] = 0] = "VALUE";
+  TokenParserState2[TokenParserState2["KEY"] = 1] = "KEY";
+  TokenParserState2[TokenParserState2["COLON"] = 2] = "COLON";
+  TokenParserState2[TokenParserState2["COMMA"] = 3] = "COMMA";
+  TokenParserState2[TokenParserState2["ENDED"] = 4] = "ENDED";
+  TokenParserState2[TokenParserState2["ERROR"] = 5] = "ERROR";
+  TokenParserState2[TokenParserState2["SEPARATOR"] = 6] = "SEPARATOR";
+})(TokenParserState || (TokenParserState = {}));
+function TokenParserStateToString(state) {
+  return ["VALUE", "KEY", "COLON", "COMMA", "ENDED", "ERROR", "SEPARATOR"][state];
+}
+var defaultOpts2 = {
+  paths: void 0,
+  keepStack: true,
+  separator: void 0,
+  emitPartialValues: false
+};
+var TokenParserError = class _TokenParserError extends Error {
+  constructor(message) {
+    super(message);
+    Object.setPrototypeOf(this, _TokenParserError.prototype);
+  }
+};
+var TokenParser = class {
+  constructor(opts) {
+    this.state = TokenParserState.VALUE;
+    this.mode = void 0;
+    this.key = void 0;
+    this.value = void 0;
+    this.stack = [];
+    opts = Object.assign(Object.assign({}, defaultOpts2), opts);
+    if (opts.paths) {
+      this.paths = opts.paths.map((path2) => {
+        if (path2 === void 0 || path2 === "$*")
+          return void 0;
+        if (!path2.startsWith("$"))
+          throw new TokenParserError(`Invalid selector "${path2}". Should start with "$".`);
+        const pathParts = path2.split(".").slice(1);
+        if (pathParts.includes(""))
+          throw new TokenParserError(`Invalid selector "${path2}". ".." syntax not supported.`);
+        return pathParts;
+      });
+    }
+    this.keepStack = opts.keepStack || false;
+    this.separator = opts.separator;
+    if (!opts.emitPartialValues) {
+      this.emitPartial = () => {
+      };
+    }
+  }
+  shouldEmit() {
+    if (!this.paths)
+      return true;
+    return this.paths.some((path2) => {
+      var _a;
+      if (path2 === void 0)
+        return true;
+      if (path2.length !== this.stack.length)
+        return false;
+      for (let i = 0; i < path2.length - 1; i++) {
+        const selector2 = path2[i];
+        const key = this.stack[i + 1].key;
+        if (selector2 === "*")
+          continue;
+        if (selector2 !== (key === null || key === void 0 ? void 0 : key.toString()))
+          return false;
+      }
+      const selector = path2[path2.length - 1];
+      if (selector === "*")
+        return true;
+      return selector === ((_a = this.key) === null || _a === void 0 ? void 0 : _a.toString());
+    });
+  }
+  push() {
+    this.stack.push({
+      key: this.key,
+      value: this.value,
+      mode: this.mode,
+      emit: this.shouldEmit()
+    });
+  }
+  pop() {
+    const value = this.value;
+    let emit;
+    ({
+      key: this.key,
+      value: this.value,
+      mode: this.mode,
+      emit
+    } = this.stack.pop());
+    this.state = this.mode !== void 0 ? TokenParserState.COMMA : TokenParserState.VALUE;
+    this.emit(value, emit);
+  }
+  emit(value, emit) {
+    if (!this.keepStack && this.value && this.stack.every((item) => !item.emit)) {
+      delete this.value[this.key];
+    }
+    if (emit) {
+      this.onValue({
+        value,
+        key: this.key,
+        parent: this.value,
+        stack: this.stack
+      });
+    }
+    if (this.stack.length === 0) {
+      if (this.separator) {
+        this.state = TokenParserState.SEPARATOR;
+      } else if (this.separator === void 0) {
+        this.end();
+      }
+    }
+  }
+  emitPartial(value) {
+    if (!this.shouldEmit())
+      return;
+    if (this.state === TokenParserState.KEY) {
+      this.onValue({
+        value: void 0,
+        key: value,
+        parent: this.value,
+        stack: this.stack,
+        partial: true
+      });
+      return;
+    }
+    this.onValue({
+      value,
+      key: this.key,
+      parent: this.value,
+      stack: this.stack,
+      partial: true
+    });
+  }
+  get isEnded() {
+    return this.state === TokenParserState.ENDED;
+  }
+  write({ token, value, partial }) {
+    try {
+      if (partial) {
+        this.emitPartial(value);
+        return;
+      }
+      if (this.state === TokenParserState.VALUE) {
+        if (token === tokenType_default.STRING || token === tokenType_default.NUMBER || token === tokenType_default.TRUE || token === tokenType_default.FALSE || token === tokenType_default.NULL) {
+          if (this.mode === TokenParserMode.OBJECT) {
+            this.value[this.key] = value;
+            this.state = TokenParserState.COMMA;
+          } else if (this.mode === TokenParserMode.ARRAY) {
+            this.value.push(value);
+            this.state = TokenParserState.COMMA;
+          }
+          this.emit(value, this.shouldEmit());
+          return;
+        }
+        if (token === tokenType_default.LEFT_BRACE) {
+          this.push();
+          if (this.mode === TokenParserMode.OBJECT) {
+            this.value = this.value[this.key] = {};
+          } else if (this.mode === TokenParserMode.ARRAY) {
+            const val = {};
+            this.value.push(val);
+            this.value = val;
+          } else {
+            this.value = {};
+          }
+          this.mode = TokenParserMode.OBJECT;
+          this.state = TokenParserState.KEY;
+          this.key = void 0;
+          this.emitPartial();
+          return;
+        }
+        if (token === tokenType_default.LEFT_BRACKET) {
+          this.push();
+          if (this.mode === TokenParserMode.OBJECT) {
+            this.value = this.value[this.key] = [];
+          } else if (this.mode === TokenParserMode.ARRAY) {
+            const val = [];
+            this.value.push(val);
+            this.value = val;
+          } else {
+            this.value = [];
+          }
+          this.mode = TokenParserMode.ARRAY;
+          this.state = TokenParserState.VALUE;
+          this.key = 0;
+          this.emitPartial();
+          return;
+        }
+        if (this.mode === TokenParserMode.ARRAY && token === tokenType_default.RIGHT_BRACKET && this.value.length === 0) {
+          this.pop();
+          return;
+        }
+      }
+      if (this.state === TokenParserState.KEY) {
+        if (token === tokenType_default.STRING) {
+          this.key = value;
+          this.state = TokenParserState.COLON;
+          this.emitPartial();
+          return;
+        }
+        if (token === tokenType_default.RIGHT_BRACE && Object.keys(this.value).length === 0) {
+          this.pop();
+          return;
+        }
+      }
+      if (this.state === TokenParserState.COLON) {
+        if (token === tokenType_default.COLON) {
+          this.state = TokenParserState.VALUE;
+          return;
+        }
+      }
+      if (this.state === TokenParserState.COMMA) {
+        if (token === tokenType_default.COMMA) {
+          if (this.mode === TokenParserMode.ARRAY) {
+            this.state = TokenParserState.VALUE;
+            this.key += 1;
+            return;
+          }
+          if (this.mode === TokenParserMode.OBJECT) {
+            this.state = TokenParserState.KEY;
+            return;
+          }
+        }
+        if (token === tokenType_default.RIGHT_BRACE && this.mode === TokenParserMode.OBJECT || token === tokenType_default.RIGHT_BRACKET && this.mode === TokenParserMode.ARRAY) {
+          this.pop();
+          return;
+        }
+      }
+      if (this.state === TokenParserState.SEPARATOR) {
+        if (token === tokenType_default.SEPARATOR && value === this.separator) {
+          this.state = TokenParserState.VALUE;
+          return;
+        }
+      }
+      if (token === tokenType_default.SEPARATOR && this.state !== TokenParserState.SEPARATOR && Array.from(value).map((n) => n.charCodeAt(0)).every((n) => n === charset.SPACE || n === charset.NEWLINE || n === charset.CARRIAGE_RETURN || n === charset.TAB)) {
+        return;
+      }
+      throw new TokenParserError(`Unexpected ${tokenType_default[token]} (${JSON.stringify(value)}) in state ${TokenParserStateToString(this.state)}`);
+    } catch (err) {
+      this.error(err);
+    }
+  }
+  error(err) {
+    if (this.state !== TokenParserState.ENDED) {
+      this.state = TokenParserState.ERROR;
+    }
+    this.onError(err);
+  }
+  end() {
+    if (this.state !== TokenParserState.VALUE && this.state !== TokenParserState.SEPARATOR || this.stack.length > 0) {
+      this.error(new Error(`Parser ended in mid-parsing (state: ${TokenParserStateToString(this.state)}). Either not all the data was received or the data was invalid.`));
+    } else {
+      this.state = TokenParserState.ENDED;
+      this.onEnd();
+    }
+  }
+  /* eslint-disable-next-line @typescript-eslint/no-unused-vars */
+  onValue(parsedElementInfo) {
+    throw new TokenParserError(`Can't emit data before the "onValue" callback has been set up.`);
+  }
+  onError(err) {
+    throw err;
+  }
+  onEnd() {
+  }
+};
+
+// ../../node_modules/.pnpm/@streamparser+json@0.0.22/node_modules/@streamparser/json/dist/mjs/jsonparser.js
+var JSONParser = class {
+  constructor(opts = {}) {
+    this.tokenizer = new Tokenizer(opts);
+    this.tokenParser = new TokenParser(opts);
+    this.tokenizer.onToken = this.tokenParser.write.bind(this.tokenParser);
+    this.tokenizer.onEnd = () => {
+      if (!this.tokenParser.isEnded)
+        this.tokenParser.end();
+    };
+    this.tokenParser.onError = this.tokenizer.error.bind(this.tokenizer);
+    this.tokenParser.onEnd = () => {
+      if (!this.tokenizer.isEnded)
+        this.tokenizer.end();
+    };
+  }
+  get isEnded() {
+    return this.tokenizer.isEnded && this.tokenParser.isEnded;
+  }
+  write(input) {
+    this.tokenizer.write(input);
+  }
+  end() {
+    this.tokenizer.end();
+  }
+  set onToken(cb) {
+    this.tokenizer.onToken = (parsedToken) => {
+      cb(parsedToken);
+      this.tokenParser.write(parsedToken);
+    };
+  }
+  set onValue(cb) {
+    this.tokenParser.onValue = cb;
+  }
+  set onError(cb) {
+    this.tokenizer.onError = cb;
+  }
+  set onEnd(cb) {
+    this.tokenParser.onEnd = () => {
+      if (!this.tokenizer.isEnded)
+        this.tokenizer.end();
+      cb.call(this.tokenParser);
+    };
+  }
+};
+
+// src/token-usage-collector.mjs
+var VERSION = "0.3.5";
+var PRICING_VERSION = "2026-07-28.api-standard.v1";
+var STATE_VERSION = 3;
+var PAIR_URL = "https://api.lexmet.com/api/token/v1/devices/pair";
+var UPLOAD_URL = "https://api.lexmet.com/api/token/v1/usage-events/batch";
+var ALLOWED_NETWORK_URLS = /* @__PURE__ */ new Set([PAIR_URL, UPLOAD_URL]);
+var DEFAULT_REQUEST_TIMEOUT_MS = 2e4;
+var UPLOAD_REQUEST_TIMEOUT_MS = 45e3;
+var UPLOAD_BATCH_SIZE = 10;
+var MAX_JSONL_RECORD_BYTES = 8 * 1024 * 1024;
+var MAX_JSON_DEPTH = 64;
+var MAX_JSON_STRING_LENGTH = 1024 * 1024;
+var MAX_PROJECTED_STRING_LENGTH = 512;
+var CODEX_PROJECTION_PATHS = [
+  "$.timestamp",
+  "$.type",
+  "$.payload.id",
+  "$.payload.model_provider",
+  "$.payload.model",
+  "$.payload.type",
+  "$.payload.info.total_token_usage.*",
+  "$.payload.info.last_token_usage.*"
+];
+var CLAUDE_PROJECTION_PATHS = [
+  "$.timestamp",
+  "$.type",
+  "$.sessionId",
+  "$.uuid",
+  "$.message.id",
+  "$.message.model",
+  "$.message.usage.*"
+];
+var OPENAI_LONG_CONTEXT_THRESHOLD = 272e3;
+var OPENAI_PRICES = {
+  "gpt-5.6-sol": {
+    input: 5,
+    cacheRead: 0.5,
+    cacheWrite: 6.25,
+    output: 30,
+    longInput: 10,
+    longCacheRead: 1,
+    longCacheWrite: 12.5,
+    longOutput: 45
+  },
+  "gpt-5.6-terra": {
+    input: 2.5,
+    cacheRead: 0.25,
+    cacheWrite: 3.125,
+    output: 15,
+    longInput: 5,
+    longCacheRead: 0.5,
+    longCacheWrite: 6.25,
+    longOutput: 22.5
+  },
+  "gpt-5.6-luna": {
+    input: 1,
+    cacheRead: 0.1,
+    cacheWrite: 1.25,
+    output: 6,
+    longInput: 2,
+    longCacheRead: 0.2,
+    longCacheWrite: 2.5,
+    longOutput: 9
+  },
+  "gpt-5.5": {
+    input: 5,
+    cacheRead: 0.5,
+    cacheWrite: 5,
+    output: 30,
+    longInput: 10,
+    longCacheRead: 1,
+    longCacheWrite: 10,
+    longOutput: 45
+  }
+};
+var ANTHROPIC_PRICES = [
+  {
+    patterns: ["claude-fable-5", "claude-mythos-5"],
+    input: 10,
+    cacheRead: 1,
+    cacheWrite: 12.5,
+    output: 50
+  },
+  {
+    patterns: [
+      "claude-opus-5",
+      "claude-opus-4-8",
+      "claude-opus-4-7",
+      "claude-opus-4-6",
+      "claude-opus-4-5"
+    ],
+    input: 5,
+    cacheRead: 0.5,
+    cacheWrite: 6.25,
+    output: 25
+  },
+  {
+    patterns: ["claude-opus-4-1", "claude-opus-4"],
+    input: 15,
+    cacheRead: 1.5,
+    cacheWrite: 18.75,
+    output: 75
+  },
+  {
+    patterns: [
+      "claude-sonnet-4-6",
+      "claude-sonnet-4-5",
+      "claude-sonnet-4"
+    ],
+    input: 3,
+    cacheRead: 0.3,
+    cacheWrite: 3.75,
+    output: 15
+  },
+  {
+    patterns: ["claude-haiku-4-5"],
+    input: 1,
+    cacheRead: 0.1,
+    cacheWrite: 1.25,
+    output: 5
+  },
+  {
+    patterns: ["claude-haiku-3-5"],
+    input: 0.8,
+    cacheRead: 0.08,
+    cacheWrite: 1,
+    output: 4
+  }
+];
+var HOME_DIR = process.env.TOKEN_USAGE_HOME || homedir();
+var DATA_DIR = process.env.TOKEN_USAGE_DATA_DIR || (process.platform === "win32" ? path.join(
+  process.env.LOCALAPPDATA || path.join(HOME_DIR, "AppData", "Local"),
+  "TokenUsage"
+) : path.join(HOME_DIR, ".token-usage"));
+var CONFIG_PATH = path.join(DATA_DIR, "config.json");
+var STATE_PATH = path.join(DATA_DIR, "state.json");
+var STATUS_PATH = path.join(DATA_DIR, "status.json");
+var LOG_PATH = path.join(DATA_DIR, "collector.log");
+function numberValue(value) {
+  return Number.isFinite(Number(value)) ? Math.max(0, Math.trunc(Number(value))) : 0;
+}
+function normalizedModelName(value) {
+  return String(value || "").trim().toLowerCase().replace(/[._\s]+/g, "-").replace(/-+/g, "-");
+}
+function openAiPrice(model) {
+  const normalized = normalizedModelName(model);
+  if (normalized === "gpt-5-6" || normalized === "gpt-5.6") {
+    return OPENAI_PRICES["gpt-5.6-sol"];
+  }
+  if (normalized === "gpt-5-6-sol") {
+    return OPENAI_PRICES["gpt-5.6-sol"];
+  }
+  if (normalized === "gpt-5-6-terra") {
+    return OPENAI_PRICES["gpt-5.6-terra"];
+  }
+  if (normalized === "gpt-5-6-luna") {
+    return OPENAI_PRICES["gpt-5.6-luna"];
+  }
+  if (normalized === "gpt-5-5" || normalized.startsWith("gpt-5-5-2026-")) {
+    return OPENAI_PRICES["gpt-5.5"];
+  }
+  return null;
+}
+function anthropicPrice(model) {
+  const normalized = normalizedModelName(model);
+  return ANTHROPIC_PRICES.find(
+    (entry) => entry.patterns.some(
+      (pattern) => normalized === pattern || normalized.startsWith(`${pattern}-`)
+    )
+  ) || null;
+}
+function estimateApiCost({
+  provider,
+  model,
+  inputTokens,
+  outputTokens,
+  cacheReadTokens,
+  cacheWriteTokens
+}) {
+  const normalizedProvider = String(provider || "").toLowerCase();
+  const input = numberValue(inputTokens);
+  const output = numberValue(outputTokens);
+  const cacheRead = Math.min(input, numberValue(cacheReadTokens));
+  const cacheWrite = Math.min(
+    Math.max(0, input - cacheRead),
+    numberValue(cacheWriteTokens)
+  );
+  const uncachedInput = Math.max(0, input - cacheRead - cacheWrite);
+  let price = null;
+  let longContext = false;
+  if (normalizedProvider.includes("openai") || normalizedModelName(model).startsWith("gpt-")) {
+    price = openAiPrice(model);
+    longContext = input > OPENAI_LONG_CONTEXT_THRESHOLD;
+  } else if (normalizedProvider.includes("anthropic") || normalizedModelName(model).startsWith("claude-")) {
+    price = anthropicPrice(model);
+  }
+  if (!price) return null;
+  const inputRate = longContext ? price.longInput : price.input;
+  const cacheReadRate = longContext ? price.longCacheRead : price.cacheRead;
+  const cacheWriteRate = longContext ? price.longCacheWrite : price.cacheWrite;
+  const outputRate = longContext ? price.longOutput : price.output;
+  if (![inputRate, cacheReadRate, cacheWriteRate, outputRate].every(Number.isFinite)) {
+    return null;
+  }
+  return {
+    estimatedCostMicros: Math.round(
+      uncachedInput * inputRate + cacheRead * cacheReadRate + cacheWrite * cacheWriteRate + output * outputRate
+    ),
+    currency: "USD",
+    pricingVersion: PRICING_VERSION,
+    longContext
+  };
+}
+function usageTotal(usage) {
+  return numberValue(usage.input_tokens) + numberValue(usage.output_tokens) + numberValue(usage.cache_read_input_tokens) + numberValue(usage.cache_creation_input_tokens);
+}
+function inferProvider(model, fallback = "") {
+  const value = `${model} ${fallback}`.toLowerCase();
+  if (value.includes("claude") || value.includes("anthropic")) return "Anthropic";
+  if (value.includes("gemini") || value.includes("google")) return "Google";
+  if (value.includes("deepseek")) return "DeepSeek";
+  if (value.includes("glm") || value.includes("zhipu")) return "\u667A\u8C31AI";
+  if (value.includes("kimi") || value.includes("moonshot")) return "\u6708\u4E4B\u6697\u9762";
+  if (value.includes("hunyuan") || value.includes("tencent")) return "\u817E\u8BAF\u6DF7\u5143";
+  if (value.includes("qwen") || value.includes("dashscope")) return "\u963F\u91CC\u901A\u4E49";
+  if (value.includes("doubao") || value.includes("volc")) return "\u5B57\u8282\u8C46\u5305";
+  if (value.includes("gpt") || value.includes("openai") || value.includes("codex") || /^o\d/.test(value)) {
+    return "OpenAI";
+  }
+  return fallback || "\u672A\u77E5\u670D\u52A1\u5546";
+}
+function projectedPath(item) {
+  const parts = item.stack.map((entry) => entry.key).filter((key) => typeof key === "string" || typeof key === "number");
+  if (typeof item.key === "string" || typeof item.key === "number") {
+    parts.push(item.key);
+  }
+  return parts.join(".");
+}
+function hasNonWhitespace(buffer) {
+  for (const byte of buffer) {
+    if (byte !== 9 && byte !== 13 && byte !== 32) {
+      return true;
+    }
+  }
+  return false;
+}
+async function readProjectedJsonLines(filePath, paths, visitor) {
+  const input = createReadStream(filePath);
+  let parser = null;
+  let projection = null;
+  let recordBytes = 0;
+  let recordInvalid = false;
+  let depth = 0;
+  function beginRecord() {
+    projection = /* @__PURE__ */ Object.create(null);
+    parser = new JSONParser({
+      paths,
+      keepStack: false,
+      stringBufferSize: 64 * 1024,
+      numberBufferSize: 64
+    });
+    parser.onToken = ({ token, value, partial }) => {
+      if (partial) return;
+      if (token === tokenType_default.LEFT_BRACE || token === tokenType_default.LEFT_BRACKET) {
+        depth += 1;
+        if (depth > MAX_JSON_DEPTH) {
+          throw new Error("JSON \u8BB0\u5F55\u5D4C\u5957\u8FC7\u6DF1");
+        }
+      } else if (token === tokenType_default.RIGHT_BRACE || token === tokenType_default.RIGHT_BRACKET) {
+        depth = Math.max(0, depth - 1);
+      } else if (token === tokenType_default.STRING && typeof value === "string" && value.length > MAX_JSON_STRING_LENGTH) {
+        throw new Error("JSON \u5B57\u7B26\u4E32\u8D85\u8FC7\u5B89\u5168\u4E0A\u9650");
+      }
+    };
+    parser.onValue = (item) => {
+      const key = projectedPath(item);
+      if (!key) return;
+      if (typeof item.value === "string" && item.value.length > MAX_PROJECTED_STRING_LENGTH) {
+        return;
+      }
+      if (typeof item.value === "string" || typeof item.value === "number" || typeof item.value === "boolean" || item.value === null) {
+        projection[key] = item.value;
+      }
+    };
+  }
+  async function finishRecord() {
+    if (parser && !recordInvalid) {
+      try {
+        if (!parser.isEnded) {
+          parser.end();
+        }
+        await visitor(projection);
+      } catch {
+      }
+    }
+    parser = null;
+    projection = null;
+    recordBytes = 0;
+    recordInvalid = false;
+    depth = 0;
+  }
+  function feed(segment) {
+    recordBytes += segment.length;
+    if (recordBytes > MAX_JSONL_RECORD_BYTES) {
+      recordInvalid = true;
+      parser = null;
+      projection = null;
+      return;
+    }
+    if (recordInvalid || segment.length === 0) return;
+    if (!parser) {
+      if (!hasNonWhitespace(segment)) return;
+      beginRecord();
+    }
+    if (parser.isEnded) {
+      if (hasNonWhitespace(segment)) {
+        recordInvalid = true;
+      }
+      return;
+    }
+    try {
+      parser.write(segment);
+    } catch {
+      recordInvalid = true;
+      parser = null;
+      projection = null;
+    }
+  }
+  for await (const chunk of input) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    let offset = 0;
+    for (let index = 0; index < buffer.length; index += 1) {
+      if (buffer[index] !== 10) continue;
+      feed(buffer.subarray(offset, index));
+      await finishRecord();
+      offset = index + 1;
+    }
+    if (offset < buffer.length) {
+      feed(buffer.subarray(offset));
+    }
+  }
+  await finishRecord();
+}
+function projectedUsage(record, prefix, fieldNames) {
+  const usage = {};
+  let found = false;
+  for (const fieldName of fieldNames) {
+    const key = `${prefix}.${fieldName}`;
+    if (Object.hasOwn(record, key)) {
+      usage[fieldName] = record[key];
+      found = true;
+    }
+  }
+  return found ? usage : null;
+}
+async function parseCodexFile(filePath) {
+  let sessionId = path.basename(filePath, ".jsonl");
+  let startedAt = null;
+  let endedAt = null;
+  let model = "unknown";
+  let modelProvider = "";
+  let usage = null;
+  let estimatedCostMicros = 0;
+  let hasPricedUsage = false;
+  let hasUnpricedUsage = false;
+  const cumulativeUsageSignatures = /* @__PURE__ */ new Set();
+  await readProjectedJsonLines(filePath, CODEX_PROJECTION_PATHS, (record) => {
+    const timestamp = typeof record.timestamp === "string" ? record.timestamp : null;
+    if (timestamp && !startedAt) startedAt = timestamp;
+    if (timestamp) endedAt = timestamp;
+    if (record.type === "session_meta") {
+      if (typeof record["payload.id"] === "string") {
+        sessionId = record["payload.id"];
+      }
+      if (typeof record["payload.model_provider"] === "string") {
+        modelProvider = record["payload.model_provider"];
+      }
+      return;
+    }
+    if (record.type === "turn_context" && typeof record["payload.model"] === "string") {
+      model = record["payload.model"];
+      return;
+    }
+    if (record.type === "event_msg" && record["payload.type"] === "token_count") {
+      const total = projectedUsage(
+        record,
+        "payload.info.total_token_usage",
+        [
+          "input_tokens",
+          "cached_input_tokens",
+          "cache_write_input_tokens",
+          "output_tokens",
+          "reasoning_output_tokens",
+          "total_tokens"
+        ]
+      );
+      if (total) {
+        usage = total;
+        const signature = [
+          numberValue(total.input_tokens),
+          numberValue(total.cached_input_tokens),
+          numberValue(total.cache_write_input_tokens),
+          numberValue(total.output_tokens),
+          numberValue(total.total_tokens)
+        ].join(":");
+        if (!cumulativeUsageSignatures.has(signature)) {
+          cumulativeUsageSignatures.add(signature);
+          const last = projectedUsage(record, "payload.info.last_token_usage", [
+            "input_tokens",
+            "cached_input_tokens",
+            "cache_write_input_tokens",
+            "output_tokens"
+          ]) || total;
+          const priced = estimateApiCost({
+            provider: inferProvider(model, modelProvider),
+            model,
+            inputTokens: last.input_tokens,
+            outputTokens: last.output_tokens,
+            cacheReadTokens: last.cached_input_tokens,
+            cacheWriteTokens: last.cache_write_input_tokens
+          });
+          if (priced) {
+            hasPricedUsage = true;
+            estimatedCostMicros += priced.estimatedCostMicros;
+          } else {
+            hasUnpricedUsage = true;
+          }
+        }
+      }
+    }
+  });
+  if (!usage || !startedAt) return null;
+  const inputTokens = numberValue(usage.input_tokens);
+  const outputTokens = numberValue(usage.output_tokens);
+  const cacheReadTokens = numberValue(usage.cached_input_tokens);
+  const cacheWriteTokens = numberValue(usage.cache_write_input_tokens);
+  const pricingCalculated = hasPricedUsage && !hasUnpricedUsage;
+  return {
+    eventId: sessionId,
+    provider: inferProvider(model, modelProvider),
+    source: "Codex",
+    model,
+    startedAt,
+    endedAt,
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    reasoningTokens: numberValue(usage.reasoning_output_tokens),
+    totalTokens: numberValue(usage.total_tokens) || inputTokens + outputTokens,
+    estimatedCostMicros: pricingCalculated ? estimatedCostMicros : 0,
+    currency: "USD",
+    pricingVersion: pricingCalculated ? PRICING_VERSION : "not_calculated",
+    confidence: "local_structured",
+    collectorVersion: VERSION
+  };
+}
+async function parseClaudeFile(filePath) {
+  let sessionId = path.basename(filePath, ".jsonl");
+  let startedAt = null;
+  let endedAt = null;
+  let model = "unknown";
+  const messages = /* @__PURE__ */ new Map();
+  await readProjectedJsonLines(filePath, CLAUDE_PROJECTION_PATHS, (record) => {
+    if (typeof record.sessionId === "string") sessionId = record.sessionId;
+    const timestamp = typeof record.timestamp === "string" ? record.timestamp : null;
+    if (timestamp && !startedAt) startedAt = timestamp;
+    if (timestamp) endedAt = timestamp;
+    if (record.type !== "assistant") return;
+    const usage = projectedUsage(record, "message.usage", [
+      "input_tokens",
+      "output_tokens",
+      "cache_read_input_tokens",
+      "cache_creation_input_tokens"
+    ]);
+    if (!usage) return;
+    if (typeof record["message.model"] === "string" && record["message.model"] !== "<synthetic>") {
+      model = record["message.model"];
+    }
+    const key = typeof record["message.id"] === "string" && record["message.id"] || typeof record.uuid === "string" && record.uuid || `${timestamp || "unknown"}-${messages.size}`;
+    const previous = messages.get(key);
+    if (!previous || usageTotal(usage) >= usageTotal(previous.usage)) {
+      messages.set(key, { usage, model });
+    }
+  });
+  if (messages.size === 0 || !startedAt) return null;
+  const totals = {
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0
+  };
+  let estimatedCostMicros = 0;
+  let pricingCalculated = true;
+  for (const message of messages.values()) {
+    const usage = message.usage;
+    totals.inputTokens += numberValue(usage.input_tokens);
+    totals.outputTokens += numberValue(usage.output_tokens);
+    totals.cacheReadTokens += numberValue(usage.cache_read_input_tokens);
+    totals.cacheWriteTokens += numberValue(usage.cache_creation_input_tokens);
+    const priced = estimateApiCost({
+      provider: "Anthropic",
+      model: message.model,
+      inputTokens: numberValue(usage.input_tokens) + numberValue(usage.cache_read_input_tokens) + numberValue(usage.cache_creation_input_tokens),
+      outputTokens: usage.output_tokens,
+      cacheReadTokens: usage.cache_read_input_tokens,
+      cacheWriteTokens: usage.cache_creation_input_tokens
+    });
+    if (priced) {
+      estimatedCostMicros += priced.estimatedCostMicros;
+    } else {
+      pricingCalculated = false;
+    }
+  }
+  const inputTokens = totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens;
+  return {
+    eventId: sessionId,
+    provider: "Anthropic",
+    source: "Claude Code",
+    model,
+    startedAt,
+    endedAt,
+    inputTokens,
+    outputTokens: totals.outputTokens,
+    cacheReadTokens: totals.cacheReadTokens,
+    cacheWriteTokens: totals.cacheWriteTokens,
+    reasoningTokens: 0,
+    totalTokens: inputTokens + totals.outputTokens,
+    estimatedCostMicros: pricingCalculated ? estimatedCostMicros : 0,
+    currency: "USD",
+    pricingVersion: pricingCalculated ? PRICING_VERSION : "not_calculated",
+    confidence: "local_structured",
+    collectorVersion: VERSION
+  };
+}
+function dateInShanghai(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(date);
+  const values = Object.fromEntries(
+    parts.map((part) => [part.type, part.value])
+  );
+  return `${values.year}-${values.month}-${values.day}`;
+}
+function normalizedUsageSnapshot(usage) {
+  const inputTokens = numberValue(usage && usage.input_tokens);
+  const outputTokens = numberValue(usage && usage.output_tokens);
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens: Math.min(
+      inputTokens,
+      numberValue(usage && usage.cached_input_tokens)
+    ),
+    cacheWriteTokens: Math.min(
+      inputTokens,
+      numberValue(usage && usage.cache_write_input_tokens)
+    ),
+    reasoningTokens: numberValue(usage && usage.reasoning_output_tokens),
+    totalTokens: numberValue(usage && usage.total_tokens) || inputTokens + outputTokens
+  };
+}
+function usageDelta(current, previous) {
+  const inputTokens = Math.max(
+    0,
+    current.inputTokens - previous.inputTokens
+  );
+  const outputTokens = Math.max(
+    0,
+    current.outputTokens - previous.outputTokens
+  );
+  const cacheReadTokens = Math.min(
+    inputTokens,
+    Math.max(0, current.cacheReadTokens - previous.cacheReadTokens)
+  );
+  const cacheWriteTokens = Math.min(
+    Math.max(0, inputTokens - cacheReadTokens),
+    Math.max(0, current.cacheWriteTokens - previous.cacheWriteTokens)
+  );
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    reasoningTokens: Math.max(
+      0,
+      current.reasoningTokens - previous.reasoningTokens
+    ),
+    totalTokens: Math.max(
+      inputTokens + outputTokens,
+      current.totalTokens - previous.totalTokens
+    )
+  };
+}
+function dailyEventKey({ source, sessionId, date, provider, model }) {
+  return [source, sessionId, date, provider, model].join("\n");
+}
+function addDailyUsage(buckets, identity, timestamp, usage) {
+  const date = dateInShanghai(timestamp);
+  if (!date || usage.totalTokens <= 0) return;
+  const key = dailyEventKey({ ...identity, date });
+  const existing = buckets.get(key) || {
+    ...identity,
+    date,
+    startedAt: timestamp,
+    endedAt: timestamp,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    reasoningTokens: 0,
+    totalTokens: 0,
+    estimatedCostMicros: 0,
+    hasPricedUsage: false,
+    hasUnpricedUsage: false
+  };
+  existing.startedAt = earliestIso(existing.startedAt, timestamp);
+  existing.endedAt = latestIso(existing.endedAt, timestamp);
+  for (const field of [
+    "inputTokens",
+    "outputTokens",
+    "cacheReadTokens",
+    "cacheWriteTokens",
+    "reasoningTokens",
+    "totalTokens"
+  ]) {
+    existing[field] += numberValue(usage[field]);
+  }
+  const priced = estimateApiCost({
+    provider: identity.provider,
+    model: identity.model,
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    cacheReadTokens: usage.cacheReadTokens,
+    cacheWriteTokens: usage.cacheWriteTokens
+  });
+  if (priced) {
+    existing.hasPricedUsage = true;
+    existing.estimatedCostMicros += priced.estimatedCostMicros;
+  } else {
+    existing.hasUnpricedUsage = true;
+  }
+  buckets.set(key, existing);
+}
+function finalizeDailyEvents(buckets) {
+  return Array.from(buckets.values()).map((bucket) => {
+    const pricingCalculated = bucket.hasPricedUsage && !bucket.hasUnpricedUsage;
+    const eventHash = createHash("sha256").update(
+      dailyEventKey({
+        source: bucket.source,
+        sessionId: bucket.sessionId,
+        date: bucket.date,
+        provider: bucket.provider,
+        model: bucket.model
+      }),
+      "utf8"
+    ).digest("hex");
+    return {
+      eventId: `daily_${eventHash}`,
+      provider: bucket.provider,
+      source: bucket.source,
+      model: bucket.model,
+      startedAt: bucket.startedAt,
+      endedAt: bucket.endedAt,
+      inputTokens: bucket.inputTokens,
+      outputTokens: bucket.outputTokens,
+      cacheReadTokens: bucket.cacheReadTokens,
+      cacheWriteTokens: bucket.cacheWriteTokens,
+      reasoningTokens: bucket.reasoningTokens,
+      totalTokens: bucket.totalTokens,
+      estimatedCostMicros: pricingCalculated ? bucket.estimatedCostMicros : 0,
+      currency: "USD",
+      pricingVersion: pricingCalculated ? PRICING_VERSION : "not_calculated",
+      confidence: "local_structured_daily",
+      collectorVersion: VERSION
+    };
+  }).sort(
+    (left, right) => left.startedAt.localeCompare(right.startedAt) || left.eventId.localeCompare(right.eventId)
+  );
+}
+async function readCodexUsagePoints(filePath) {
+  let sessionId = path.basename(filePath, ".jsonl");
+  let model = "unknown";
+  let modelProvider = "";
+  const points = [];
+  await readProjectedJsonLines(filePath, CODEX_PROJECTION_PATHS, (record) => {
+    if (record.type === "session_meta") {
+      if (typeof record["payload.id"] === "string") {
+        sessionId = record["payload.id"];
+      }
+      if (typeof record["payload.model_provider"] === "string") {
+        modelProvider = record["payload.model_provider"];
+      }
+      return;
+    }
+    if (record.type === "turn_context" && typeof record["payload.model"] === "string") {
+      model = record["payload.model"];
+      return;
+    }
+    if (record.type !== "event_msg" || record["payload.type"] !== "token_count" || typeof record.timestamp !== "string") {
+      return;
+    }
+    const usage = projectedUsage(
+      record,
+      "payload.info.total_token_usage",
+      [
+        "input_tokens",
+        "cached_input_tokens",
+        "cache_write_input_tokens",
+        "output_tokens",
+        "reasoning_output_tokens",
+        "total_tokens"
+      ]
+    );
+    if (!usage) return;
+    points.push({
+      timestamp: record.timestamp,
+      model,
+      provider: inferProvider(model, modelProvider),
+      usage: normalizedUsageSnapshot(usage)
+    });
+  });
+  return { sessionId, points };
+}
+async function readClaudeUsagePoints(filePath) {
+  let sessionId = path.basename(filePath, ".jsonl");
+  const points = [];
+  await readProjectedJsonLines(filePath, CLAUDE_PROJECTION_PATHS, (record) => {
+    if (typeof record.sessionId === "string") {
+      sessionId = record.sessionId;
+    }
+    if (record.type !== "assistant" || typeof record.timestamp !== "string") {
+      return;
+    }
+    const usage = projectedUsage(record, "message.usage", [
+      "input_tokens",
+      "output_tokens",
+      "cache_read_input_tokens",
+      "cache_creation_input_tokens"
+    ]);
+    if (!usage) return;
+    const model = typeof record["message.model"] === "string" && record["message.model"] !== "<synthetic>" ? record["message.model"] : "unknown";
+    const cacheReadTokens = numberValue(usage.cache_read_input_tokens);
+    const cacheWriteTokens = numberValue(usage.cache_creation_input_tokens);
+    const uncachedInputTokens = numberValue(usage.input_tokens);
+    const inputTokens = uncachedInputTokens + cacheReadTokens + cacheWriteTokens;
+    const outputTokens = numberValue(usage.output_tokens);
+    points.push({
+      sessionId,
+      messageId: typeof record["message.id"] === "string" && record["message.id"] || typeof record.uuid === "string" && record.uuid || `${record.timestamp}-${points.length}`,
+      timestamp: record.timestamp,
+      model,
+      provider: "Anthropic",
+      usage: {
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+        reasoningTokens: 0,
+        totalTokens: inputTokens + outputTokens
+      }
+    });
+  });
+  return points;
+}
+async function buildDailyUsageEvents({
+  codexFiles = [],
+  claudeFiles = []
+} = {}) {
+  const buckets = /* @__PURE__ */ new Map();
+  const codexSessions = /* @__PURE__ */ new Map();
+  for (const filePath of codexFiles) {
+    const parsed = await readCodexUsagePoints(filePath);
+    const points = codexSessions.get(parsed.sessionId) || [];
+    points.push(...parsed.points);
+    codexSessions.set(parsed.sessionId, points);
+  }
+  const emptyUsage = normalizedUsageSnapshot(null);
+  for (const [sessionId, points] of codexSessions) {
+    points.sort(
+      (left, right) => Date.parse(left.timestamp) - Date.parse(right.timestamp) || left.usage.totalTokens - right.usage.totalTokens
+    );
+    let previous = emptyUsage;
+    for (const point of points) {
+      if (point.usage.totalTokens <= previous.totalTokens) continue;
+      addDailyUsage(
+        buckets,
+        {
+          source: "Codex",
+          sessionId,
+          provider: point.provider,
+          model: point.model
+        },
+        point.timestamp,
+        usageDelta(point.usage, previous)
+      );
+      previous = point.usage;
+    }
+  }
+  const claudeMessages = /* @__PURE__ */ new Map();
+  for (const filePath of claudeFiles) {
+    for (const point of await readClaudeUsagePoints(filePath)) {
+      const key = `${point.sessionId}
+${point.messageId}`;
+      const previous = claudeMessages.get(key);
+      if (!previous || point.usage.totalTokens > previous.usage.totalTokens || point.usage.totalTokens === previous.usage.totalTokens && Date.parse(point.timestamp) < Date.parse(previous.timestamp)) {
+        claudeMessages.set(key, point);
+      }
+    }
+  }
+  for (const point of claudeMessages.values()) {
+    addDailyUsage(
+      buckets,
+      {
+        source: "Claude Code",
+        sessionId: point.sessionId,
+        provider: point.provider,
+        model: point.model
+      },
+      point.timestamp,
+      point.usage
+    );
+  }
+  return finalizeDailyEvents(buckets);
+}
+async function listFiles(root, suffix) {
+  if (!existsSync(root)) return [];
+  const result = [];
+  const pending = [root];
+  while (pending.length > 0) {
+    const current = pending.pop();
+    let entries = [];
+    try {
+      entries = await readdir(current, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        pending.push(fullPath);
+      } else if (entry.isFile() && entry.name.endsWith(suffix)) {
+        result.push(fullPath);
+      }
+    }
+  }
+  return result;
+}
+async function readJson(filePath, fallback) {
+  try {
+    return JSON.parse(await readFile(filePath, "utf8"));
+  } catch {
+    return fallback;
+  }
+}
+async function writePrivateJson(filePath, value) {
+  await mkdir(path.dirname(filePath), { recursive: true });
+  await writeFile(filePath, `${JSON.stringify(value, null, 2)}
+`, {
+    encoding: "utf8",
+    mode: 384
+  });
+  if (process.platform !== "win32") {
+    await chmod(filePath, 384);
+  }
+}
+async function fileSignature(filePath) {
+  const metadata = await stat(filePath);
+  return `${metadata.size}:${Math.trunc(metadata.mtimeMs)}`;
+}
+function stateFileKey(sourceId, root, filePath) {
+  const relativePath = path.relative(root, filePath).split(path.sep).join("/");
+  const digest = createHash("sha256").update(relativePath, "utf8").digest("hex");
+  return `${sourceId}:${digest}`;
+}
+function sessionStateKey(event) {
+  return createHash("sha256").update(`${event.source}
+${event.eventId}`, "utf8").digest("hex");
+}
+function earliestIso(left, right) {
+  if (!left) return right || null;
+  if (!right) return left;
+  return Date.parse(left) <= Date.parse(right) ? left : right;
+}
+function latestIso(left, right) {
+  if (!left) return right || null;
+  if (!right) return left;
+  return Date.parse(left) >= Date.parse(right) ? left : right;
+}
+function mergeUsageSnapshots(previous, incoming) {
+  if (!previous) return { ...incoming };
+  if (!incoming) return { ...previous };
+  if (previous.source !== incoming.source || previous.eventId !== incoming.eventId) {
+    throw new Error("\u4E0D\u80FD\u5408\u5E76\u4E0D\u540C\u4F1A\u8BDD\u7684\u7528\u91CF\u5FEB\u7167");
+  }
+  const previousTotal = numberValue(previous.totalTokens);
+  const incomingTotal = numberValue(incoming.totalTokens);
+  const previousEndedAt = Date.parse(previous.endedAt || previous.startedAt || "");
+  const incomingEndedAt = Date.parse(incoming.endedAt || incoming.startedAt || "");
+  const useIncoming = incomingTotal > previousTotal || incomingTotal === previousTotal && incomingEndedAt > previousEndedAt;
+  const winner = useIncoming ? incoming : previous;
+  return {
+    ...winner,
+    startedAt: earliestIso(previous.startedAt, incoming.startedAt),
+    endedAt: latestIso(previous.endedAt, incoming.endedAt),
+    collectorVersion: VERSION
+  };
+}
+function usageSnapshotChanged(previous, next) {
+  return JSON.stringify(previous || null) !== JSON.stringify(next || null);
+}
+async function scanUsage({ ignoreState = false } = {}) {
+  const previousState = ignoreState ? { files: {} } : await readJson(STATE_PATH, { files: {} });
+  const mustRebuild = ignoreState || previousState.stateVersion !== STATE_VERSION || previousState.pricingVersion !== PRICING_VERSION;
+  const nextFiles = {};
+  const previousSessions = !mustRebuild && previousState.sessions && typeof previousState.sessions === "object" ? previousState.sessions : {};
+  const sessions = new Map(
+    Object.entries(previousSessions).filter(
+      ([key, event]) => /^[a-f0-9]{64}$/.test(key) && event && typeof event === "object" && typeof event.eventId === "string"
+    )
+  );
+  const changedSessionKeys = /* @__PURE__ */ new Set();
+  let logFiles = 0;
+  let parsedFiles = 0;
+  const sources = [
+    {
+      id: "codex",
+      root: path.join(HOME_DIR, ".codex", "sessions"),
+      suffix: ".jsonl"
+    },
+    {
+      id: "claude",
+      root: path.join(HOME_DIR, ".claude", "projects"),
+      suffix: ".jsonl"
+    }
+  ];
+  let filesChanged = mustRebuild;
+  for (const source of sources) {
+    source.files = await listFiles(source.root, source.suffix);
+    logFiles += source.files.length;
+    for (const filePath of source.files) {
+      const signature = await fileSignature(filePath);
+      const stateKey = stateFileKey(source.id, source.root, filePath);
+      nextFiles[stateKey] = signature;
+      if (previousState.files?.[stateKey] !== signature) {
+        filesChanged = true;
+      }
+    }
+  }
+  if (Object.keys(previousState.files || {}).some(
+    (stateKey) => !Object.hasOwn(nextFiles, stateKey)
+  )) {
+    filesChanged = true;
+  }
+  if (!filesChanged) {
+    return {
+      events: [],
+      nextFiles,
+      sessions: Object.fromEntries(sessions),
+      logFiles,
+      parsedFiles
+    };
+  }
+  const dailyEvents = await buildDailyUsageEvents({
+    codexFiles: sources[0].files,
+    claudeFiles: sources[1].files
+  });
+  parsedFiles = logFiles;
+  const nextSessions = /* @__PURE__ */ new Map();
+  for (const event of dailyEvents) {
+    const key = sessionStateKey(event);
+    const previous = sessions.get(key);
+    const merged = mergeUsageSnapshots(previous, event);
+    nextSessions.set(key, merged);
+    if (mustRebuild || usageSnapshotChanged(previous, merged)) {
+      changedSessionKeys.add(key);
+    }
+  }
+  const events = Array.from(
+    changedSessionKeys,
+    (key) => nextSessions.get(key)
+  ).filter(Boolean);
+  return {
+    events,
+    nextFiles,
+    sessions: Object.fromEntries(nextSessions),
+    logFiles,
+    parsedFiles
+  };
+}
+function optionValue(args, name, fallback = "") {
+  const index = args.indexOf(name);
+  return index >= 0 && typeof args[index + 1] === "string" ? args[index + 1] : fallback;
+}
+async function fetchJson(url, init, { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, attempts = 3 } = {}) {
+  if (!ALLOWED_NETWORK_URLS.has(url)) {
+    throw new Error("\u7F51\u7EDC\u76EE\u6807\u4E0D\u5728\u8BCD\u5143\u7528\u91CF\u56FA\u5B9A\u767D\u540D\u5355\u4E2D");
+  }
+  let lastError = null;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, {
+        ...init,
+        redirect: "error",
+        signal: controller.signal
+      });
+      const payload = await response.json();
+      if (!response.ok || payload.ok !== true) {
+        const message = payload?.error?.message || `\u670D\u52A1\u8FD4\u56DE HTTP ${response.status}`;
+        throw new Error(message);
+      }
+      return payload.data;
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts - 1) {
+        await new Promise(
+          (resolve) => setTimeout(resolve, 1e3 * 2 ** attempt)
+        );
+      }
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  throw lastError || new Error("\u7F51\u7EDC\u8BF7\u6C42\u5931\u8D25");
+}
+async function pair(args) {
+  const code = optionValue(args, "--code", args[0] || "");
+  if (!code) throw new Error("\u7F3A\u5C11\u914D\u5BF9\u7801\uFF0C\u8BF7\u4F7F\u7528 --code ABCD-EFGH");
+  const existing = await readJson(CONFIG_PATH, {});
+  const deviceId = typeof existing.deviceId === "string" ? existing.deviceId : randomUUID();
+  const data = await fetchJson(PAIR_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      pairCode: code,
+      deviceId,
+      deviceName: hostname(),
+      platform: `${platform()}-${arch()}`,
+      collectorVersion: VERSION
+    })
+  });
+  await writePrivateJson(CONFIG_PATH, {
+    deviceId,
+    deviceToken: data.deviceToken,
+    pairedAt: (/* @__PURE__ */ new Date()).toISOString()
+  });
+  console.log(`\u914D\u5BF9\u6210\u529F\uFF1A${hostname()} (${platform()}-${arch()})`);
+}
+async function uploadEvents(config, events) {
+  let accepted = 0;
+  const totalBatches = Math.ceil(events.length / UPLOAD_BATCH_SIZE);
+  for (let index = 0; index < events.length; index += UPLOAD_BATCH_SIZE) {
+    const batch = events.slice(index, index + UPLOAD_BATCH_SIZE);
+    const batchNumber = Math.floor(index / UPLOAD_BATCH_SIZE) + 1;
+    const data = await fetchJson(
+      UPLOAD_URL,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${config.deviceToken}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ events: batch })
+      },
+      {
+        timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
+        // An aborted HTTP request may still be finishing on the server.
+        // The next scheduled run safely retries snapshots without overlap.
+        attempts: 1
+      }
+    );
+    accepted += numberValue(data.accepted);
+    console.log(
+      `\u4E0A\u4F20\u8FDB\u5EA6\uFF1A${batchNumber}/${totalBatches} \u6279\uFF0C\u670D\u52A1\u7AEF\u5DF2\u786E\u8BA4 ${accepted} \u6761\u65E5\u8BB0\u5F55`
+    );
+  }
+  return accepted;
+}
+async function runOnce() {
+  const config = await readJson(CONFIG_PATH, null);
+  if (!config?.deviceToken) {
+    throw new Error("\u8BBE\u5907\u5C1A\u672A\u914D\u5BF9\uFF0C\u8BF7\u5148\u767B\u5F55\u8BCD\u5143\u7528\u91CF\u5B98\u7F51\u751F\u6210\u914D\u5BF9\u7801");
+  }
+  const scan = await scanUsage();
+  const startedAt = (/* @__PURE__ */ new Date()).toISOString();
+  let accepted = 0;
+  if (scan.events.length > 0) {
+    accepted = await uploadEvents(config, scan.events);
+  }
+  await writePrivateJson(STATE_PATH, {
+    files: scan.nextFiles,
+    sessions: scan.sessions,
+    stateVersion: STATE_VERSION,
+    pricingVersion: PRICING_VERSION,
+    updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+  });
+  await writePrivateJson(STATUS_PATH, {
+    ok: true,
+    startedAt,
+    completedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    scannedChanges: scan.events.length,
+    accepted
+  });
+  console.log(
+    scan.events.length === 0 ? "\u540C\u6B65\u5B8C\u6210\uFF1A\u6CA1\u6709\u53D1\u73B0\u65B0\u589E\u6216\u53D8\u5316\u7684\u4F1A\u8BDD" : `\u540C\u6B65\u5B8C\u6210\uFF1A\u5DF2\u5904\u7406 ${accepted} \u6761\u65E5\u8BB0\u5F55`
+  );
+}
+async function preview() {
+  const scan = await scanUsage({ ignoreState: true });
+  const totals = /* @__PURE__ */ new Map();
+  let totalTokens = 0;
+  let cachedInputTokens = 0;
+  let uncachedAndOutputTokens = 0;
+  let estimatedCostMicros = 0;
+  let unpricedRecords = 0;
+  for (const event of scan.events) {
+    totalTokens += event.totalTokens;
+    cachedInputTokens += event.cacheReadTokens;
+    uncachedAndOutputTokens += Math.max(
+      0,
+      event.inputTokens - event.cacheReadTokens - event.cacheWriteTokens + event.outputTokens
+    );
+    estimatedCostMicros += event.estimatedCostMicros;
+    if (event.pricingVersion === "not_calculated") {
+      unpricedRecords += 1;
+    }
+    totals.set(
+      event.source,
+      (totals.get(event.source) || 0) + event.totalTokens
+    );
+  }
+  console.log(
+    `\u626B\u63CF ${scan.logFiles} \u4E2A\u65E5\u5FD7\u5206\u5377\uFF0C\u751F\u6210 ${scan.events.length} \u6761\u53BB\u91CD\u65E5\u8BB0\u5F55`
+  );
+  console.log(`\u603B Token\uFF08\u65E5\u8BB0\u5F55\u7D2F\u8BA1\uFF09\uFF1A${totalTokens.toLocaleString("zh-CN")}`);
+  console.log(`\u5176\u4E2D\u7F13\u5B58\u8F93\u5165\uFF1A${cachedInputTokens.toLocaleString("zh-CN")}`);
+  console.log(
+    `\u975E\u7F13\u5B58\u8F93\u5165\u4E0E\u8F93\u51FA\uFF1A${uncachedAndOutputTokens.toLocaleString("zh-CN")}`
+  );
+  for (const [source, tokens] of totals) {
+    console.log(`${source}\uFF1A${tokens.toLocaleString("zh-CN")}`);
+  }
+  console.log(
+    `\u9884\u4F30 API \u4EF7\u503C\uFF1A$${(estimatedCostMicros / 1e6).toFixed(2)}`
+  );
+  if (unpricedRecords > 0) {
+    console.log(`\u672A\u5B9A\u4EF7\u65E5\u8BB0\u5F55\uFF1A${unpricedRecords}`);
+  }
+  console.log("\u672C\u6B21\u4EC5\u672C\u5730\u9884\u89C8\uFF0C\u6CA1\u6709\u4E0A\u4F20\u6570\u636E\u3002");
+}
+function xmlEscape(value) {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+function systemdQuote(value) {
+  return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+}
+function servicePaths() {
+  if (process.platform === "darwin") {
+    return {
+      definition: path.join(
+        HOME_DIR,
+        "Library",
+        "LaunchAgents",
+        "com.selfroam.token-usage.plist"
+      ),
+      label: "com.selfroam.token-usage"
+    };
+  }
+  if (process.platform === "linux") {
+    const unitDir = path.join(HOME_DIR, ".config", "systemd", "user");
+    return {
+      definition: path.join(unitDir, "token-usage.service"),
+      timer: path.join(unitDir, "token-usage.timer"),
+      label: "token-usage.timer"
+    };
+  }
+  return {
+    definition: path.join(DATA_DIR, "run.cmd"),
+    label: "TokenUsageCollector"
+  };
+}
+async function installService() {
+  const collectorPath = path.resolve(process.argv[1]);
+  const nodePath = process.execPath;
+  const paths = servicePaths();
+  await mkdir(path.dirname(paths.definition), { recursive: true });
+  if (process.platform === "darwin") {
+    const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${paths.label}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${xmlEscape(nodePath)}</string>
+    <string>${xmlEscape(collectorPath)}</string>
+    <string>run</string>
+    <string>--once</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>1800</integer>
+  <key>StandardOutPath</key><string>${xmlEscape(LOG_PATH)}</string>
+  <key>StandardErrorPath</key><string>${xmlEscape(LOG_PATH)}</string>
+</dict>
+</plist>
+`;
+    await writeFile(paths.definition, plist, "utf8");
+    spawnSync("launchctl", ["bootout", `gui/${process.getuid()}`, paths.definition]);
+    execFileSync("launchctl", [
+      "bootstrap",
+      `gui/${process.getuid()}`,
+      paths.definition
+    ]);
+  } else if (process.platform === "linux") {
+    const service = `[Unit]
+Description=Token Usage Collector
+
+[Service]
+Type=oneshot
+ExecStart=${systemdQuote(nodePath)} ${systemdQuote(collectorPath)} run --once
+`;
+    const timer = `[Unit]
+Description=Run Token Usage Collector every 30 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+`;
+    await writeFile(paths.definition, service, "utf8");
+    await writeFile(paths.timer, timer, "utf8");
+    execFileSync("systemctl", ["--user", "daemon-reload"]);
+    execFileSync("systemctl", [
+      "--user",
+      "enable",
+      "--now",
+      "token-usage.timer"
+    ]);
+  } else if (process.platform === "win32") {
+    const wrapper = `@echo off\r
+"${nodePath}" "${collectorPath}" run --once >> "${LOG_PATH}" 2>&1\r
+`;
+    await writeFile(paths.definition, wrapper, "utf8");
+    const taskCommand = `cmd.exe /d /c ""${paths.definition}""`;
+    execFileSync("schtasks", [
+      "/Create",
+      "/F",
+      "/SC",
+      "MINUTE",
+      "/MO",
+      "30",
+      "/TN",
+      paths.label,
+      "/TR",
+      taskCommand
+    ]);
+  } else {
+    throw new Error(`\u6682\u4E0D\u652F\u6301 ${process.platform}`);
+  }
+  console.log("\u540E\u53F0\u4EFB\u52A1\u5DF2\u5B89\u88C5\uFF1A\u6BCF 30 \u5206\u949F\u81EA\u52A8\u540C\u6B65\u4E00\u6B21");
+}
+async function uninstallService() {
+  const paths = servicePaths();
+  if (process.platform === "darwin") {
+    spawnSync("launchctl", [
+      "bootout",
+      `gui/${process.getuid()}`,
+      paths.definition
+    ]);
+    await rm(paths.definition, { force: true });
+  } else if (process.platform === "linux") {
+    spawnSync("systemctl", [
+      "--user",
+      "disable",
+      "--now",
+      "token-usage.timer"
+    ]);
+    await rm(paths.definition, { force: true });
+    await rm(paths.timer, { force: true });
+    spawnSync("systemctl", ["--user", "daemon-reload"]);
+  } else if (process.platform === "win32") {
+    spawnSync("schtasks", ["/Delete", "/F", "/TN", paths.label]);
+    await rm(paths.definition, { force: true });
+  }
+  console.log("\u540E\u53F0\u4EFB\u52A1\u5DF2\u5378\u8F7D\uFF0C\u672C\u5730\u7EDF\u8BA1\u6570\u636E\u548C\u8BBE\u5907\u914D\u5BF9\u4FE1\u606F\u4ECD\u4FDD\u7559");
+}
+function serviceStatus() {
+  const paths = servicePaths();
+  if (process.platform === "darwin") {
+    return spawnSync("launchctl", ["print", `gui/${process.getuid()}/${paths.label}`]).status === 0;
+  }
+  if (process.platform === "linux") {
+    return spawnSync("systemctl", [
+      "--user",
+      "is-enabled",
+      "token-usage.timer"
+    ]).status === 0;
+  }
+  if (process.platform === "win32") {
+    return spawnSync("schtasks", ["/Query", "/TN", paths.label]).status === 0;
+  }
+  return false;
+}
+async function status() {
+  const config = await readJson(CONFIG_PATH, null);
+  const last = await readJson(STATUS_PATH, null);
+  console.log(`\u91C7\u96C6\u5668\u7248\u672C\uFF1A${VERSION}`);
+  console.log(`\u8BBE\u5907\u914D\u5BF9\uFF1A${config?.deviceToken ? "\u5DF2\u914D\u5BF9" : "\u672A\u914D\u5BF9"}`);
+  console.log(`\u540E\u53F0\u4EFB\u52A1\uFF1A${serviceStatus() ? "\u5DF2\u5B89\u88C5" : "\u672A\u5B89\u88C5"}`);
+  console.log(`\u6700\u8FD1\u540C\u6B65\uFF1A${last?.completedAt || "\u5C1A\u672A\u540C\u6B65"}`);
+  console.log(`\u6570\u636E\u76EE\u5F55\uFF1A${DATA_DIR}`);
+}
+async function doctor() {
+  const codexPath = path.join(HOME_DIR, ".codex", "sessions");
+  const claudePath = path.join(HOME_DIR, ".claude", "projects");
+  console.log(`Node.js\uFF1A${process.version}`);
+  console.log(`\u7CFB\u7EDF\uFF1A${platform()}-${arch()}`);
+  console.log(`Codex \u65E5\u5FD7\uFF1A${existsSync(codexPath) ? "\u5DF2\u53D1\u73B0" : "\u672A\u53D1\u73B0"}`);
+  console.log(`Claude Code \u65E5\u5FD7\uFF1A${existsSync(claudePath) ? "\u5DF2\u53D1\u73B0" : "\u672A\u53D1\u73B0"}`);
+  await status();
+}
+function privacy() {
+  console.log("\u8BCD\u5143\u7528\u91CF\u91C7\u96C6\u5668\u9690\u79C1\u8FB9\u754C");
+  console.log("- \u4E0A\u4F20\uFF1AToken \u6570\u91CF\u3001\u5DE5\u5177\u3001\u6A21\u578B\u3001\u65F6\u95F4\u3001\u968F\u673A\u8BBE\u5907\u6807\u8BC6\u548C\u540C\u6B65\u72B6\u6001");
+  console.log("- \u4E0D\u4E0A\u4F20\uFF1A\u63D0\u793A\u8BCD\u3001\u56DE\u590D\u3001\u4EE3\u7801\u3001\u6587\u4EF6\u6B63\u6587\u3001\u9879\u76EE\u540D\u548C\u672C\u673A\u6587\u4EF6\u8DEF\u5F84");
+  console.log("- \u4E0D\u4E0A\u4F20\uFF1AAPI Key\u3001Cookie\u3001\u5BC6\u7801\u3001OAuth Token \u548C\u8D26\u53F7\u989D\u5EA6\u51ED\u8BC1");
+  console.log(`- \u672C\u5730\u914D\u7F6E\uFF1A${DATA_DIR}`);
+}
+function help() {
+  console.log(`\u8BCD\u5143\u7528\u91CF\u91C7\u96C6\u5668 ${VERSION}
+
+\u7528\u6CD5\uFF1A
+  token-usage pair --code ABCD-EFGH
+  token-usage run --once
+  token-usage preview
+  token-usage status
+  token-usage doctor
+  token-usage privacy
+  token-usage data
+  token-usage service install|status|uninstall
+`);
+}
+async function main() {
+  const [command = "help", ...args] = process.argv.slice(2);
+  if (command === "pair" || command === "connect") {
+    await pair(args);
+  } else if (command === "run" || command === "upload") {
+    await runOnce();
+  } else if (command === "preview") {
+    await preview();
+  } else if (command === "status") {
+    await status();
+  } else if (command === "doctor") {
+    await doctor();
+  } else if (command === "privacy") {
+    privacy();
+  } else if (command === "data") {
+    console.log(DATA_DIR);
+  } else if (command === "service") {
+    if (args[0] === "install") await installService();
+    else if (args[0] === "uninstall") await uninstallService();
+    else await status();
+  } else {
+    help();
+  }
+}
+var invokedPath = process.argv[1] ? pathToFileURL(path.resolve(process.argv[1])).href : "";
+if (import.meta.url === invokedPath) {
+  main().catch(async (error) => {
+    const message = error instanceof Error ? error.message : String(error);
+    await mkdir(DATA_DIR, { recursive: true }).catch(() => {
+    });
+    await writeFile(
+      STATUS_PATH,
+      `${JSON.stringify(
+        {
+          ok: false,
+          failedAt: (/* @__PURE__ */ new Date()).toISOString(),
+          message
+        },
+        null,
+        2
+      )}
+`,
+      "utf8"
+    ).catch(() => {
+    });
+    console.error(`\u9519\u8BEF\uFF1A${message}`);
+    process.exitCode = 1;
+  });
+}
+export {
+  PRICING_VERSION,
+  buildDailyUsageEvents,
+  estimateApiCost,
+  mergeUsageSnapshots,
+  parseClaudeFile,
+  parseCodexFile,
+  readProjectedJsonLines
+};

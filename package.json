@@ -1,0 +1,22 @@
+{
+  "name": "lexmet-token-usage-collector",
+  "version": "0.3.5",
+  "private": true,
+  "type": "module",
+  "description": "Public audit source for the LexMet token usage collector",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check": "node --check src/token-usage-collector.mjs && node --check scripts/build.mjs && node --check scripts/verify-release.mjs",
+    "test": "node --test test/*.test.mjs",
+    "verify:release": "npm run build && node scripts/verify-release.mjs"
+  },
+  "dependencies": {
+    "@streamparser/json": "0.0.22"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1"
+  }
+}

@@ -1,0 +1,392 @@
+import assert from "node:assert/strict";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import {
+  buildDailyUsageEvents,
+  estimateApiCost,
+  mergeUsageSnapshots,
+  parseClaudeFile,
+  parseCodexFile,
+  PRICING_VERSION,
+  readProjectedJsonLines,
+} from "../src/token-usage-collector.mjs";
+
+test("collector merges resumed files into one monotonic session snapshot", () => {
+  const earlier = {
+    eventId: "session-1",
+    source: "Codex",
+    startedAt: "2026-07-27T00:00:00.000Z",
+    endedAt: "2026-07-27T01:00:00.000Z",
+    inputTokens: 900,
+    outputTokens: 100,
+    totalTokens: 1000,
+    collectorVersion: "0.3.1",
+  };
+  const resumed = {
+    ...earlier,
+    startedAt: "2026-07-28T00:00:00.000Z",
+    endedAt: "2026-07-28T02:00:00.000Z",
+    inputTokens: 1800,
+    outputTokens: 200,
+    totalTokens: 2000,
+  };
+  const staleSplit = {
+    ...earlier,
+    startedAt: "2026-07-29T00:00:00.000Z",
+    endedAt: "2026-07-29T01:00:00.000Z",
+    totalTokens: 800,
+  };
+
+  const merged = mergeUsageSnapshots(
+    mergeUsageSnapshots(earlier, resumed),
+    staleSplit,
+  );
+  assert.equal(merged.totalTokens, 2000);
+  assert.equal(merged.startedAt, earlier.startedAt);
+  assert.equal(merged.endedAt, staleSplit.endedAt);
+  assert.equal(merged.collectorVersion, "0.3.5");
+});
+
+test("OpenAI pricing separates cached input and applies long-context rates", () => {
+  const short = estimateApiCost({
+    provider: "OpenAI",
+    model: "gpt-5.6-sol",
+    inputTokens: 100_000,
+    outputTokens: 10_000,
+    cacheReadTokens: 90_000,
+    cacheWriteTokens: 0,
+  });
+  const long = estimateApiCost({
+    provider: "OpenAI",
+    model: "gpt-5.6-sol",
+    inputTokens: 300_000,
+    outputTokens: 10_000,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  });
+
+  assert.equal(short.estimatedCostMicros, 395_000);
+  assert.equal(short.longContext, false);
+  assert.equal(long.estimatedCostMicros, 3_450_000);
+  assert.equal(long.pricingVersion, PRICING_VERSION);
+});
+
+test("pricing leaves unknown models explicitly uncalculated", () => {
+  assert.equal(
+    estimateApiCost({
+      provider: "Unknown",
+      model: "private-model",
+      inputTokens: 1000,
+      outputTokens: 100,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    }),
+    null,
+  );
+});
+
+test("Codex parser reads only structured token counters", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "token-codex-"));
+  const filePath = path.join(directory, "session.jsonl");
+  await writeFile(
+    filePath,
+    [
+      JSON.stringify({
+        timestamp: "2026-07-28T00:00:00.000Z",
+        type: "session_meta",
+        payload: { id: "session-1", model_provider: "openai" },
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-28T00:01:00.000Z",
+        type: "turn_context",
+        payload: { model: "gpt-5.6" },
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-28T00:02:00.000Z",
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: {
+              input_tokens: 1000,
+              cached_input_tokens: 700,
+              cache_write_input_tokens: 0,
+              output_tokens: 80,
+              reasoning_output_tokens: 20,
+              total_tokens: 1080,
+            },
+          },
+        },
+      }),
+    ].join("\n"),
+  );
+
+  const event = await parseCodexFile(filePath);
+  assert.equal(event.eventId, "session-1");
+  assert.equal(event.totalTokens, 1080);
+  assert.equal(event.cacheReadTokens, 700);
+  assert.equal(event.provider, "OpenAI");
+  assert.equal(event.estimatedCostMicros, 4250);
+  assert.equal(event.pricingVersion, PRICING_VERSION);
+});
+
+test("Claude parser deduplicates repeated assistant message snapshots", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "token-claude-"));
+  const filePath = path.join(directory, "session.jsonl");
+  const message = {
+    id: "msg-1",
+    model: "claude-sonnet-4",
+    usage: {
+      input_tokens: 100,
+      output_tokens: 20,
+      cache_read_input_tokens: 500,
+      cache_creation_input_tokens: 30,
+    },
+  };
+  await writeFile(
+    filePath,
+    [
+      JSON.stringify({
+        timestamp: "2026-07-28T00:00:00.000Z",
+        type: "assistant",
+        sessionId: "session-2",
+        uuid: "row-1",
+        message,
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-28T00:01:00.000Z",
+        type: "assistant",
+        sessionId: "session-2",
+        uuid: "row-2",
+        message,
+      }),
+    ].join("\n"),
+  );
+
+  const event = await parseClaudeFile(filePath);
+  assert.equal(event.eventId, "session-2");
+  assert.equal(event.totalTokens, 650);
+  assert.equal(event.inputTokens, 630);
+  assert.equal(event.outputTokens, 20);
+  assert.equal(event.cacheReadTokens, 500);
+  assert.equal(event.provider, "Anthropic");
+  assert.equal(event.estimatedCostMicros, 863);
+  assert.equal(event.pricingVersion, PRICING_VERSION);
+});
+
+test("stream parser retains only explicitly projected fields", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "token-projection-"));
+  const filePath = path.join(directory, "session.jsonl");
+  await writeFile(
+    filePath,
+    [
+      JSON.stringify({
+        timestamp: "2026-07-28T00:00:00.000Z",
+        prompt: "secret prompt that must not be retained",
+        payload: {
+          info: {
+            total_token_usage: {
+              input_tokens: 42,
+            },
+          },
+          reply: "secret reply that must not be retained",
+        },
+      }),
+    ].join("\n"),
+  );
+
+  const records = [];
+  await readProjectedJsonLines(
+    filePath,
+    ["$.timestamp", "$.payload.info.total_token_usage.*"],
+    (record) => {
+      records.push({ ...record });
+    },
+  );
+
+  assert.deepEqual(records, [
+    {
+      timestamp: "2026-07-28T00:00:00.000Z",
+      "payload.info.total_token_usage.input_tokens": 42,
+    },
+  ]);
+  assert.equal(JSON.stringify(records).includes("secret"), false);
+});
+
+test("daily builder splits cumulative Codex usage at Shanghai midnight", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "token-daily-codex-"));
+  const filePath = path.join(directory, "session.jsonl");
+  await writeFile(
+    filePath,
+    [
+      JSON.stringify({
+        timestamp: "2026-07-27T15:59:00.000Z",
+        type: "session_meta",
+        payload: { id: "session-cross-day", model_provider: "openai" },
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-27T15:59:10.000Z",
+        type: "turn_context",
+        payload: { model: "gpt-5.6-sol" },
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-27T15:59:20.000Z",
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: {
+              input_tokens: 900,
+              cached_input_tokens: 600,
+              output_tokens: 100,
+              total_tokens: 1000,
+            },
+          },
+        },
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-27T16:01:00.000Z",
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: {
+              input_tokens: 1350,
+              cached_input_tokens: 900,
+              output_tokens: 150,
+              total_tokens: 1500,
+            },
+          },
+        },
+      }),
+    ].join("\n"),
+  );
+
+  const events = await buildDailyUsageEvents({ codexFiles: [filePath] });
+  assert.equal(events.length, 2);
+  assert.deepEqual(
+    events.map((event) => event.totalTokens),
+    [1000, 500],
+  );
+  assert.deepEqual(
+    events.map((event) => event.startedAt),
+    ["2026-07-27T15:59:20.000Z", "2026-07-27T16:01:00.000Z"],
+  );
+  assert.equal(
+    events.reduce((sum, event) => sum + event.totalTokens, 0),
+    1500,
+  );
+});
+
+test("daily builder deduplicates repeated Codex log rolls", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "token-daily-roll-"));
+  const rows = [
+    JSON.stringify({
+      timestamp: "2026-07-28T01:00:00.000Z",
+      type: "session_meta",
+      payload: { id: "session-rolled", model_provider: "openai" },
+    }),
+    JSON.stringify({
+      timestamp: "2026-07-28T01:00:01.000Z",
+      type: "turn_context",
+      payload: { model: "gpt-5.6-sol" },
+    }),
+    JSON.stringify({
+      timestamp: "2026-07-28T01:01:00.000Z",
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: {
+          total_token_usage: {
+            input_tokens: 900,
+            cached_input_tokens: 500,
+            output_tokens: 100,
+            total_tokens: 1000,
+          },
+        },
+      },
+    }),
+  ];
+  const firstPath = path.join(directory, "first.jsonl");
+  const secondPath = path.join(directory, "second.jsonl");
+  await writeFile(firstPath, rows.join("\n"));
+  await writeFile(
+    secondPath,
+    [
+      ...rows,
+      JSON.stringify({
+        timestamp: "2026-07-28T02:00:00.000Z",
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: {
+              input_tokens: 1350,
+              cached_input_tokens: 750,
+              output_tokens: 150,
+              total_tokens: 1500,
+            },
+          },
+        },
+      }),
+    ].join("\n"),
+  );
+
+  const events = await buildDailyUsageEvents({
+    codexFiles: [firstPath, secondPath],
+  });
+  assert.equal(events.length, 1);
+  assert.equal(events[0].totalTokens, 1500);
+});
+
+test("daily builder deduplicates Claude messages across files", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "token-daily-claude-"));
+  const firstPath = path.join(directory, "first.jsonl");
+  const secondPath = path.join(directory, "second.jsonl");
+  const repeated = {
+    timestamp: "2026-07-28T03:00:00.000Z",
+    type: "assistant",
+    sessionId: "claude-session",
+    uuid: "row-1",
+    message: {
+      id: "claude-message",
+      model: "claude-sonnet-4",
+      usage: {
+        input_tokens: 100,
+        output_tokens: 20,
+        cache_read_input_tokens: 500,
+        cache_creation_input_tokens: 30,
+      },
+    },
+  };
+  await writeFile(firstPath, JSON.stringify(repeated));
+  await writeFile(
+    secondPath,
+    [
+      JSON.stringify(repeated),
+      JSON.stringify({
+        ...repeated,
+        timestamp: "2026-07-28T03:02:00.000Z",
+        uuid: "row-2",
+        message: {
+          ...repeated.message,
+          id: "claude-message-2",
+          usage: {
+            input_tokens: 50,
+            output_tokens: 10,
+            cache_read_input_tokens: 200,
+            cache_creation_input_tokens: 0,
+          },
+        },
+      }),
+    ].join("\n"),
+  );
+
+  const events = await buildDailyUsageEvents({
+    claudeFiles: [firstPath, secondPath],
+  });
+  assert.equal(events.length, 1);
+  assert.equal(events[0].totalTokens, 910);
+});

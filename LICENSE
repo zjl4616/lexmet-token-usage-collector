@@ -1,0 +1,17 @@
+LexMet Audit Source License 1.0
+
+Copyright (c) 2026 Zhang Jinlong. All rights reserved.
+
+Permission is granted to view, clone, build, and test this repository solely
+for personal, non-production security, privacy, and interoperability review.
+
+No permission is granted to deploy the software as a service, use it for
+commercial purposes, redistribute it, sublicense it, or create and distribute
+derivative works. Temporary private modifications made only to perform an audit
+must not be distributed.
+
+This software is provided "as is", without warranty of any kind, express or
+implied, including but not limited to warranties of merchantability, fitness
+for a particular purpose, and noninfringement.
+
+Third-party components remain governed by their respective licenses.
