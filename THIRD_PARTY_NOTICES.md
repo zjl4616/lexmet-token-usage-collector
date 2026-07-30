@@ -27,3 +27,13 @@ esbuild is a development dependency used to create the bundled release file.
 The bundled catalog contains normalized public model pricing metadata derived
 from model-price-repo and LiteLLM. The collector does not connect to either
 project at runtime.
+
+## Vibe Usage
+
+- Version reviewed: `0.10.4`
+- Repository: <https://github.com/vibe-cafe/vibe-usage>
+- License: MIT
+
+The Codex physical-rollout selection and replay-boundary implementation was
+informed by Vibe Usage's open-source Codex parser. LexMet keeps its own
+privacy projection, event schema, pricing, upload protocol and tests.

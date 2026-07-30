@@ -1,6 +1,6 @@
 # LexMet Token Usage Collector
 
-词元用量（LexMet）本地采集器的公开审计源码。当前版本为 `0.3.6`，支持 Windows、macOS 和 Linux，读取 Codex 与 Claude Code 的本地结构化 Token 计数，并每 30 分钟向词元用量服务同步一次。
+词元用量（LexMet）本地采集器的公开审计源码。当前版本为 `0.3.7`，支持 Windows、macOS 和 Linux，读取 Codex 与 Claude Code 的本地结构化 Token 计数，并每 30 分钟向词元用量服务同步一次。
 
 正式网站：<https://www.lexmet.com/>
 
@@ -23,6 +23,7 @@
 采集器读取：
 
 - `~/.codex/sessions/**/*.jsonl`
+- `~/.codex/archived_sessions/**/*.jsonl`
 - `~/.claude/projects/**/*.jsonl`
 - 采集器自己的 `~/.token-usage/**`；Windows 对应 `%LOCALAPPDATA%\TokenUsage\**`
 
@@ -46,6 +47,8 @@
 - `https://api.lexmet.com/api/token/v1/usage-events/reconcile`
 
 下载和业务请求都拒绝网络重定向，API 地址不能通过命令行参数或本地配置覆盖。价格目录在发布时打包进采集器，运行时不会访问 GitHub、sub2 或 LiteLLM。
+
+`0.3.7` 只采用第一条 Codex 会话元数据，同一 `sessionId` 只选择最完整物理分卷，并通过 Token 载荷指纹和任务边界排除子代理与 fork 复制的父会话历史。累计计数为正且未增长时，不会重复累计 `last_token_usage`。
 
 ## 本地审计
 

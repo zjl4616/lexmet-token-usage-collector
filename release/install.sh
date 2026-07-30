@@ -4,7 +4,7 @@ set -eu
 PAIR_CODE=""
 ASSET_BASE="https://www.lexmet.com/collector"
 INSTALL_DIR="${HOME}/.token-usage/app"
-COLLECTOR_SHA256="64e6e2c790b930dc70968b6c1103321856f4a430f5eca39479db8cfe95ca9506"
+COLLECTOR_SHA256="339007d10b87a7c5d908f0ce6de12d5793d5d337fa0da37cd997b8151213edcb"
 
 sha256_file() {
   if command -v shasum >/dev/null 2>&1; then

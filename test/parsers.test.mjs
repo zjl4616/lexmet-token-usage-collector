@@ -46,7 +46,7 @@ test("collector merges resumed files into one monotonic session snapshot", () =>
   assert.equal(merged.totalTokens, 2000);
   assert.equal(merged.startedAt, earlier.startedAt);
   assert.equal(merged.endedAt, staleSplit.endedAt);
-  assert.equal(merged.collectorVersion, "0.3.6");
+  assert.equal(merged.collectorVersion, "0.3.7");
 });
 
 test("OpenAI pricing separates cached input and applies long-context rates", () => {
@@ -341,7 +341,7 @@ test("daily builder deduplicates repeated Codex log rolls", async () => {
   assert.equal(events[0].totalTokens, 1500);
 });
 
-test("daily builder trusts distinct last_token_usage records when cumulative counters pause", async () => {
+test("daily builder skips repeated last_token_usage when cumulative counters do not advance", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "token-daily-last-"));
   const filePath = path.join(directory, "session.jsonl");
   await writeFile(
@@ -400,9 +400,256 @@ test("daily builder trusts distinct last_token_usage records when cumulative cou
 
   const events = await buildDailyUsageEvents({ codexFiles: [filePath] });
   assert.equal(events.length, 1);
-  assert.equal(events[0].totalTokens, 1200);
-  assert.equal(events[0].inputTokens, 1080);
-  assert.equal(events[0].outputTokens, 120);
+  assert.equal(events[0].totalTokens, 1000);
+  assert.equal(events[0].inputTokens, 900);
+  assert.equal(events[0].outputTokens, 100);
+});
+
+test("daily builder selects the most complete physical Codex rollout", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "token-daily-physical-"));
+  const firstPath = path.join(directory, "first.jsonl");
+  const secondPath = path.join(directory, "second.jsonl");
+  const meta = (timestamp) =>
+    JSON.stringify({
+      timestamp,
+      type: "session_meta",
+      payload: {
+        id: "session-physical-copy",
+        timestamp: "2026-07-28T01:00:00.000Z",
+        model_provider: "openai",
+      },
+    });
+  const context = (timestamp) =>
+    JSON.stringify({
+      timestamp,
+      type: "turn_context",
+      payload: { model: "gpt-5.6-sol" },
+    });
+  const usage = (timestamp, totalTokens, lastTokens) =>
+    JSON.stringify({
+      timestamp,
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: {
+          total_token_usage: {
+            input_tokens: totalTokens - 100,
+            output_tokens: 100,
+            total_tokens: totalTokens,
+          },
+          last_token_usage: {
+            input_tokens: lastTokens - 10,
+            output_tokens: 10,
+            total_tokens: lastTokens,
+          },
+        },
+      },
+    });
+
+  await writeFile(
+    firstPath,
+    [
+      meta("2026-07-28T01:00:00.000Z"),
+      context("2026-07-28T01:00:01.000Z"),
+      usage("2026-07-28T01:01:00.000Z", 1000, 1000),
+      usage("2026-07-28T01:02:00.000Z", 2000, 1000),
+    ].join("\n"),
+  );
+  await writeFile(
+    secondPath,
+    [
+      meta("2026-07-28T01:10:00.000Z"),
+      context("2026-07-28T01:10:01.000Z"),
+      usage("2026-07-28T01:11:00.000Z", 1000, 1000),
+      usage("2026-07-28T01:12:00.000Z", 2000, 1000),
+      usage("2026-07-28T01:13:00.000Z", 3000, 1000),
+    ].join("\n"),
+  );
+
+  const events = await buildDailyUsageEvents({
+    codexFiles: [firstPath, secondPath],
+  });
+  assert.equal(events.length, 1);
+  assert.equal(events[0].totalTokens, 3000);
+});
+
+test("daily builder excludes parent history copied into a Codex subagent", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "token-daily-subagent-"));
+  const parentPath = path.join(directory, "parent.jsonl");
+  const childPath = path.join(directory, "child.jsonl");
+  const tokenPayload = (totalTokens, lastTokens) => ({
+    type: "token_count",
+    info: {
+      model: "gpt-5.6-sol",
+      total_token_usage: {
+        input_tokens: totalTokens - 100,
+        output_tokens: 100,
+        total_tokens: totalTokens,
+      },
+      last_token_usage: {
+        input_tokens: lastTokens - 10,
+        output_tokens: 10,
+        total_tokens: lastTokens,
+      },
+    },
+  });
+
+  await writeFile(
+    parentPath,
+    [
+      JSON.stringify({
+        timestamp: "2026-07-28T01:00:00.000Z",
+        type: "session_meta",
+        payload: {
+          id: "session-parent",
+          timestamp: "2026-07-28T01:00:00.000Z",
+          model_provider: "openai",
+        },
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-28T01:01:00.000Z",
+        type: "event_msg",
+        payload: tokenPayload(1000, 1000),
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-28T01:02:00.000Z",
+        type: "event_msg",
+        payload: tokenPayload(2000, 1000),
+      }),
+    ].join("\n"),
+  );
+  await writeFile(
+    childPath,
+    [
+      JSON.stringify({
+        timestamp: "2026-07-28T01:10:00.000Z",
+        type: "session_meta",
+        payload: {
+          id: "session-child",
+          timestamp: "2026-07-28T01:10:00.000Z",
+          model_provider: "openai",
+          source: {
+            subagent: {
+              thread_spawn: { parent_thread_id: "session-parent" },
+            },
+          },
+        },
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-28T01:10:00.100Z",
+        type: "session_meta",
+        payload: {
+          id: "session-parent",
+          timestamp: "2026-07-28T01:00:00.000Z",
+          model_provider: "openai",
+        },
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-28T01:10:01.000Z",
+        type: "event_msg",
+        payload: tokenPayload(1000, 1000),
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-28T01:10:02.000Z",
+        type: "event_msg",
+        payload: tokenPayload(2000, 1000),
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-28T01:10:03.000Z",
+        type: "event_msg",
+        payload: {
+          type: "task_started",
+          started_at: Date.parse("2026-07-28T01:10:00.000Z") / 1000,
+        },
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-28T01:10:04.000Z",
+        type: "event_msg",
+        payload: tokenPayload(2500, 500),
+      }),
+    ].join("\n"),
+  );
+
+  const events = await buildDailyUsageEvents({
+    codexFiles: [parentPath, childPath],
+  });
+  assert.equal(events.length, 2);
+  assert.equal(
+    events.reduce((sum, event) => sum + event.totalTokens, 0),
+    2500,
+  );
+});
+
+test("daily builder excludes parent suffix copied into a Codex fork", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "token-daily-fork-"));
+  const parentPath = path.join(directory, "parent.jsonl");
+  const forkPath = path.join(directory, "fork.jsonl");
+  const tokenRow = (timestamp, totalTokens, lastTokens) =>
+    JSON.stringify({
+      timestamp,
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: {
+          model: "gpt-5.6-sol",
+          total_token_usage: {
+            input_tokens: totalTokens - 100,
+            output_tokens: 100,
+            total_tokens: totalTokens,
+          },
+          last_token_usage: {
+            input_tokens: lastTokens - 10,
+            output_tokens: 10,
+            total_tokens: lastTokens,
+          },
+        },
+      },
+    });
+
+  await writeFile(
+    parentPath,
+    [
+      JSON.stringify({
+        timestamp: "2026-07-28T01:00:00.000Z",
+        type: "session_meta",
+        payload: {
+          id: "session-fork-parent",
+          timestamp: "2026-07-28T01:00:00.000Z",
+          model_provider: "openai",
+        },
+      }),
+      tokenRow("2026-07-28T01:01:00.000Z", 1000, 1000),
+      tokenRow("2026-07-28T01:02:00.000Z", 2000, 1000),
+      tokenRow("2026-07-28T01:03:00.000Z", 3000, 1000),
+    ].join("\n"),
+  );
+  await writeFile(
+    forkPath,
+    [
+      JSON.stringify({
+        timestamp: "2026-07-28T01:04:00.000Z",
+        type: "session_meta",
+        payload: {
+          id: "session-fork-child",
+          timestamp: "2026-07-28T01:04:00.000Z",
+          forked_from_id: "session-fork-parent",
+          model_provider: "openai",
+        },
+      }),
+      tokenRow("2026-07-28T01:04:01.000Z", 2000, 1000),
+      tokenRow("2026-07-28T01:04:02.000Z", 3000, 1000),
+      tokenRow("2026-07-28T01:04:03.000Z", 3500, 500),
+    ].join("\n"),
+  );
+
+  const events = await buildDailyUsageEvents({
+    codexFiles: [parentPath, forkPath],
+  });
+  assert.equal(events.length, 2);
+  assert.equal(
+    events.reduce((sum, event) => sum + event.totalTokens, 0),
+    3500,
+  );
 });
 
 test("daily builder keeps standard and long-context requests in separate pricing tiers", async () => {

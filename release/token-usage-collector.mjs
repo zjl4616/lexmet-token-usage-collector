@@ -3011,9 +3011,9 @@ var generated_pricing_catalog_default = {
 };
 
 // src/token-usage-collector.mjs
-var VERSION = "0.3.6";
+var VERSION = "0.3.7";
 var PRICING_VERSION = generated_pricing_catalog_default.catalogVersion;
-var STATE_VERSION = 5;
+var STATE_VERSION = 6;
 var PAIR_URL = "https://api.lexmet.com/api/token/v1/devices/pair";
 var UPLOAD_URL = "https://api.lexmet.com/api/token/v1/usage-events/batch";
 var RECONCILE_URL = "https://api.lexmet.com/api/token/v1/usage-events/reconcile";
@@ -3028,9 +3028,18 @@ var CODEX_PROJECTION_PATHS = [
   "$.timestamp",
   "$.type",
   "$.payload.id",
+  "$.payload.timestamp",
   "$.payload.model_provider",
   "$.payload.model",
+  "$.payload.forked_from_id",
+  "$.payload.parent_thread_id",
+  "$.payload.thread_source",
+  "$.payload.source",
+  "$.payload.source.subagent.parent_thread_id",
+  "$.payload.source.subagent.thread_spawn.parent_thread_id",
   "$.payload.type",
+  "$.payload.started_at",
+  "$.payload.info.model",
   "$.payload.info.total_token_usage.*",
   "$.payload.info.last_token_usage.*"
 ];
@@ -3300,12 +3309,15 @@ async function parseCodexFile(filePath) {
   let estimatedCostMicros = 0;
   let hasPricedUsage = false;
   let hasUnpricedUsage = false;
+  let sessionMetaSeen = false;
   const cumulativeUsageSignatures = /* @__PURE__ */ new Set();
   await readProjectedJsonLines(filePath, CODEX_PROJECTION_PATHS, (record) => {
     const timestamp = typeof record.timestamp === "string" ? record.timestamp : null;
     if (timestamp && !startedAt) startedAt = timestamp;
     if (timestamp) endedAt = timestamp;
     if (record.type === "session_meta") {
+      if (sessionMetaSeen) return;
+      sessionMetaSeen = true;
       if (typeof record["payload.id"] === "string") {
         sessionId = record["payload.id"];
       }
@@ -3319,6 +3331,9 @@ async function parseCodexFile(filePath) {
       return;
     }
     if (record.type === "event_msg" && record["payload.type"] === "token_count") {
+      if (typeof record["payload.info.model"] === "string") {
+        model = record["payload.info.model"];
+      }
       const total = projectedUsage(
         record,
         "payload.info.total_token_usage",
@@ -3648,14 +3663,42 @@ async function readCodexUsagePoints(filePath) {
   let sessionId = path.basename(filePath, ".jsonl");
   let model = "unknown";
   let modelProvider = "";
+  let forkedFromId = null;
+  let parentThreadId = null;
+  let sessionStartedAtMs = null;
+  let isSubagent = false;
+  let sessionMetaCount = 0;
+  let parsedRecordCount = 0;
+  let rawTokenCount = 0;
+  let logicalTimestamp = Number.NEGATIVE_INFINITY;
+  let firstTaskBoundary = null;
+  let ownTaskBoundary = null;
+  const taskBoundaries = [];
   const points = [];
   await readProjectedJsonLines(filePath, CODEX_PROJECTION_PATHS, (record) => {
+    parsedRecordCount += 1;
+    const recordTimestampMs = timestampMs(record.timestamp);
+    if (recordTimestampMs !== null) {
+      logicalTimestamp = Math.max(logicalTimestamp, recordTimestampMs);
+    }
     if (record.type === "session_meta") {
-      if (typeof record["payload.id"] === "string") {
-        sessionId = record["payload.id"];
-      }
-      if (typeof record["payload.model_provider"] === "string") {
-        modelProvider = record["payload.model_provider"];
+      sessionMetaCount += 1;
+      if (sessionMetaCount === 1) {
+        if (typeof record["payload.id"] === "string") {
+          sessionId = record["payload.id"];
+        }
+        if (typeof record["payload.model_provider"] === "string") {
+          modelProvider = record["payload.model_provider"];
+        }
+        forkedFromId = typeof record["payload.forked_from_id"] === "string" ? record["payload.forked_from_id"] : null;
+        parentThreadId = [
+          record["payload.parent_thread_id"],
+          record["payload.source.subagent.thread_spawn.parent_thread_id"],
+          record["payload.source.subagent.parent_thread_id"]
+        ].find((value) => typeof value === "string" && value) || null;
+        const source = record["payload.source"];
+        isSubagent = record["payload.thread_source"] === "subagent" || source === "subagent" || Boolean(parentThreadId);
+        sessionStartedAtMs = timestampMs(record["payload.timestamp"]) ?? recordTimestampMs;
       }
       return;
     }
@@ -3663,8 +3706,25 @@ async function readCodexUsagePoints(filePath) {
       model = record["payload.model"];
       return;
     }
+    if (record.type === "event_msg" && ["task_started", "turn_started"].includes(record["payload.type"])) {
+      const boundary = {
+        recordIndex: parsedRecordCount,
+        rawTokenCount,
+        startedAtMs: epochMs(record["payload.started_at"])
+      };
+      taskBoundaries.push(boundary);
+      firstTaskBoundary ||= boundary;
+      if (sessionStartedAtMs !== null && boundary.startedAtMs !== null && Math.abs(boundary.startedAtMs - sessionStartedAtMs) <= 5e3) {
+        ownTaskBoundary = boundary;
+      }
+      return;
+    }
     if (record.type !== "event_msg" || record["payload.type"] !== "token_count" || typeof record.timestamp !== "string") {
       return;
+    }
+    rawTokenCount += 1;
+    if (typeof record["payload.info.model"] === "string") {
+      model = record["payload.info.model"];
     }
     const cumulativeUsage = projectedUsage(
       record,
@@ -3696,10 +3756,150 @@ async function readCodexUsagePoints(filePath) {
       model,
       provider: inferProvider(model, modelProvider),
       usage: normalizedUsageSnapshot(cumulativeUsage),
-      lastUsage: lastUsage ? normalizedUsageSnapshot(lastUsage) : null
+      lastUsage: lastUsage ? normalizedUsageSnapshot(lastUsage) : null,
+      fingerprint: codexTokenFingerprint(record),
+      rawTokenIndex: rawTokenCount,
+      recordIndex: parsedRecordCount,
+      logicalTimestamp: logicalTimestamp === Number.NEGATIVE_INFINITY ? Number.POSITIVE_INFINITY : logicalTimestamp
     });
   });
-  return { sessionId, points };
+  return {
+    filePath,
+    sessionId,
+    forkedFromId,
+    parentThreadId,
+    sessionStartedAtMs,
+    isSubagent,
+    sessionMetaCount,
+    parsedRecordCount,
+    rawTokenCount,
+    tokenTimes: points.map((point) => point.logicalTimestamp),
+    tokenFingerprints: points.map((point) => point.fingerprint),
+    taskBoundaries,
+    firstTaskBoundary,
+    ownTaskBoundary,
+    points
+  };
+}
+function timestampMs(value) {
+  if (typeof value !== "string" || !value) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+function epochMs(value) {
+  const numeric = typeof value === "string" && value.trim() ? Number(value) : value;
+  if (!Number.isFinite(numeric)) return null;
+  return numeric < 1e12 ? numeric * 1e3 : numeric;
+}
+function codexTokenFingerprint(record) {
+  const fields = [
+    "payload.info.model",
+    "payload.model",
+    "payload.info.total_token_usage.input_tokens",
+    "payload.info.total_token_usage.cached_input_tokens",
+    "payload.info.total_token_usage.cache_write_input_tokens",
+    "payload.info.total_token_usage.output_tokens",
+    "payload.info.total_token_usage.reasoning_output_tokens",
+    "payload.info.total_token_usage.total_tokens",
+    "payload.info.last_token_usage.input_tokens",
+    "payload.info.last_token_usage.cached_input_tokens",
+    "payload.info.last_token_usage.cache_write_input_tokens",
+    "payload.info.last_token_usage.output_tokens",
+    "payload.info.last_token_usage.reasoning_output_tokens",
+    "payload.info.last_token_usage.total_tokens"
+  ];
+  return createHash("sha256").update(
+    fields.map(
+      (field) => Object.hasOwn(record, field) ? JSON.stringify(record[field]) : ""
+    ).join("\n"),
+    "utf8"
+  ).digest("base64url").slice(0, 20);
+}
+function upperBound(sorted, target) {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = low + (high - low >> 1);
+    if (sorted[middle] <= target) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+function longestReplayPrefix(child, parent) {
+  if (child.length === 0 || parent.length === 0) return 0;
+  const prefix = new Array(child.length).fill(0);
+  for (let index = 1, matched2 = 0; index < child.length; index += 1) {
+    while (matched2 > 0 && child[index] !== child[matched2]) {
+      matched2 = prefix[matched2 - 1];
+    }
+    if (child[index] === child[matched2]) matched2 += 1;
+    prefix[index] = matched2;
+  }
+  let matched = 0;
+  for (let index = 0; index < parent.length; index += 1) {
+    while (matched > 0 && parent[index] !== child[matched]) {
+      matched = prefix[matched - 1];
+    }
+    if (parent[index] === child[matched]) matched += 1;
+    if (matched === child.length && index < parent.length - 1) {
+      matched = prefix[matched - 1];
+    }
+  }
+  return matched;
+}
+function longestPartialReplayPrefix(child, parent) {
+  if (child.length === 0 || parent.length === 0) return 0;
+  const prefix = new Array(child.length).fill(0);
+  for (let index = 1, matched2 = 0; index < child.length; index += 1) {
+    while (matched2 > 0 && child[index] !== child[matched2]) {
+      matched2 = prefix[matched2 - 1];
+    }
+    if (child[index] === child[matched2]) matched2 += 1;
+    prefix[index] = matched2;
+  }
+  let matched = 0;
+  let longest = 0;
+  for (const fingerprint of parent) {
+    while (matched > 0 && fingerprint !== child[matched]) {
+      matched = prefix[matched - 1];
+    }
+    if (fingerprint === child[matched]) matched += 1;
+    longest = Math.max(longest, matched);
+    if (matched === child.length) matched = prefix[matched - 1];
+  }
+  return longest;
+}
+function codexReplayBoundary(rollout, sessionsById) {
+  const parentId = rollout.forkedFromId || (rollout.isSubagent ? rollout.parentThreadId : null);
+  const parent = parentId ? sessionsById.get(parentId) : null;
+  const parentAtSpawn = parent && rollout.sessionStartedAtMs !== null ? upperBound(parent.tokenTimes, rollout.sessionStartedAtMs) : 0;
+  const parentSnapshot = parent ? parent.tokenFingerprints.slice(0, parentAtSpawn) : [];
+  const replayTokenCount = longestReplayPrefix(
+    rollout.tokenFingerprints,
+    parentSnapshot
+  );
+  const partialReplayTokenCount = rollout.isSubagent ? longestPartialReplayPrefix(
+    rollout.tokenFingerprints,
+    parentSnapshot
+  ) : 0;
+  if (rollout.isSubagent) {
+    const matchedBoundary = replayTokenCount > 0 ? rollout.taskBoundaries.filter(
+      (boundary) => boundary.rawTokenCount === replayTokenCount && boundary.startedAtMs !== null && rollout.sessionStartedAtMs !== null && boundary.startedAtMs >= Math.floor(rollout.sessionStartedAtMs / 1e3) * 1e3
+    ).at(-1) || null : null;
+    const direct = matchedBoundary || rollout.ownTaskBoundary || (rollout.sessionMetaCount === 1 && !rollout.forkedFromId ? rollout.firstTaskBoundary : null);
+    return {
+      rawTokenCount: Math.max(
+        replayTokenCount,
+        partialReplayTokenCount,
+        direct?.rawTokenCount || 0
+      ),
+      recordIndex: direct?.recordIndex ?? null
+    };
+  }
+  return {
+    rawTokenCount: rollout.forkedFromId ? replayTokenCount : 0,
+    recordIndex: null
+  };
 }
 async function readClaudeUsagePoints(filePath) {
   let sessionId = path.basename(filePath, ".jsonl");
@@ -3752,36 +3952,27 @@ async function buildDailyUsageEvents({
   claudeFiles = []
 } = {}) {
   const buckets = /* @__PURE__ */ new Map();
-  const codexSessions = /* @__PURE__ */ new Map();
+  const codexCandidates = /* @__PURE__ */ new Map();
   for (const filePath of codexFiles) {
-    const parsed = await readCodexUsagePoints(filePath);
-    const points = codexSessions.get(parsed.sessionId) || [];
-    points.push(...parsed.points);
-    codexSessions.set(parsed.sessionId, points);
+    const rollout = await readCodexUsagePoints(filePath);
+    const candidates = codexCandidates.get(rollout.sessionId) || [];
+    candidates.push(rollout);
+    codexCandidates.set(rollout.sessionId, candidates);
   }
-  for (const [sessionId, points] of codexSessions) {
-    points.sort(
-      (left, right) => Date.parse(left.timestamp) - Date.parse(right.timestamp) || left.usage.totalTokens - right.usage.totalTokens
-    );
+  const codexSessions = /* @__PURE__ */ new Map();
+  for (const [sessionId, candidates] of codexCandidates) {
+    const winner = candidates.sort(
+      (left, right) => right.parsedRecordCount - left.parsedRecordCount || right.rawTokenCount - left.rawTokenCount || right.points.length - left.points.length
+    )[0];
+    codexSessions.set(sessionId, winner);
+  }
+  for (const [sessionId, rollout] of codexSessions) {
+    const boundary = codexReplayBoundary(rollout, codexSessions);
     let previous = null;
-    const seenPoints = /* @__PURE__ */ new Set();
-    for (const point of points) {
-      const signature = [
-        point.timestamp,
-        point.model,
-        point.usage.inputTokens,
-        point.usage.outputTokens,
-        point.usage.cacheReadTokens,
-        point.usage.cacheWriteTokens,
-        point.usage.totalTokens,
-        point.lastUsage?.inputTokens ?? "",
-        point.lastUsage?.outputTokens ?? "",
-        point.lastUsage?.cacheReadTokens ?? "",
-        point.lastUsage?.cacheWriteTokens ?? "",
-        point.lastUsage?.totalTokens ?? ""
-      ].join("\n");
-      if (seenPoints.has(signature)) continue;
-      seenPoints.add(signature);
+    let previousCumulativeTotal = null;
+    for (const point of rollout.points) {
+      const isReplay = point.rawTokenIndex <= boundary.rawTokenCount || boundary.recordIndex !== null && point.recordIndex < boundary.recordIndex;
+      const duplicateEmission = point.usage.totalTokens > 0 && point.usage.totalTokens === previousCumulativeTotal;
       let incremental = point.lastUsage;
       if (!incremental) {
         if (!previous) {
@@ -3793,7 +3984,10 @@ async function buildDailyUsageEvents({
         }
       }
       previous = point.usage;
-      if (!incremental || incremental.totalTokens <= 0) continue;
+      previousCumulativeTotal = point.usage.totalTokens;
+      if (isReplay || duplicateEmission || !incremental || incremental.totalTokens <= 0) {
+        continue;
+      }
       addDailyUsage(
         buckets,
         {
@@ -3935,11 +4129,19 @@ async function scanUsage({ ignoreState = false } = {}) {
   const sources = [
     {
       id: "codex",
+      kind: "codex",
       root: path.join(HOME_DIR, ".codex", "sessions"),
       suffix: ".jsonl"
     },
     {
+      id: "codex-archived",
+      kind: "codex",
+      root: path.join(HOME_DIR, ".codex", "archived_sessions"),
+      suffix: ".jsonl"
+    },
+    {
       id: "claude",
+      kind: "claude",
       root: path.join(HOME_DIR, ".claude", "projects"),
       suffix: ".jsonl"
     }
@@ -3973,8 +4175,8 @@ async function scanUsage({ ignoreState = false } = {}) {
     };
   }
   const dailyEvents = await buildDailyUsageEvents({
-    codexFiles: sources[0].files,
-    claudeFiles: sources[1].files
+    codexFiles: sources.filter((source) => source.kind === "codex").flatMap((source) => source.files),
+    claudeFiles: sources.filter((source) => source.kind === "claude").flatMap((source) => source.files)
   });
   parsedFiles = logFiles;
   const nextSessions = /* @__PURE__ */ new Map();
