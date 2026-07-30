@@ -18,6 +18,10 @@
 
 服务端返回的 `deviceToken` 只保存在采集器配置目录，用作固定上传接口的 Bearer 凭据。
 
+## 设备心跳
+
+每次后台检查发送一次设备心跳。Bearer 凭据仍仅为本服务的 `deviceToken`，请求体只包含 `collectorVersion`；不包含 Token 数量、模型、项目、路径或日志内容。
+
 ## 用量事件
 
 每条事件仅包含：

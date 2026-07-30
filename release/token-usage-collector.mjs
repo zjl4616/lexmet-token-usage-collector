@@ -3011,13 +3011,19 @@ var generated_pricing_catalog_default = {
 };
 
 // src/token-usage-collector.mjs
-var VERSION = "0.3.7";
+var VERSION = "0.3.8";
 var PRICING_VERSION = generated_pricing_catalog_default.catalogVersion;
 var STATE_VERSION = 6;
 var PAIR_URL = "https://api.lexmet.com/api/token/v1/devices/pair";
+var HEARTBEAT_URL = "https://api.lexmet.com/api/token/v1/devices/heartbeat";
 var UPLOAD_URL = "https://api.lexmet.com/api/token/v1/usage-events/batch";
 var RECONCILE_URL = "https://api.lexmet.com/api/token/v1/usage-events/reconcile";
-var ALLOWED_NETWORK_URLS = /* @__PURE__ */ new Set([PAIR_URL, UPLOAD_URL, RECONCILE_URL]);
+var ALLOWED_NETWORK_URLS = /* @__PURE__ */ new Set([
+  PAIR_URL,
+  HEARTBEAT_URL,
+  UPLOAD_URL,
+  RECONCILE_URL
+]);
 var DEFAULT_REQUEST_TIMEOUT_MS = 2e4;
 var UPLOAD_REQUEST_TIMEOUT_MS = 12e4;
 var MAX_JSONL_RECORD_BYTES = 8 * 1024 * 1024;
@@ -4257,6 +4263,23 @@ async function pair(args) {
   });
   console.log(`\u914D\u5BF9\u6210\u529F\uFF1A${hostname()} (${platform()}-${arch()})`);
 }
+async function sendHeartbeat(config) {
+  return fetchJson(
+    HEARTBEAT_URL,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.deviceToken}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ collectorVersion: VERSION })
+    },
+    {
+      timeoutMs: 1e4,
+      attempts: 1
+    }
+  );
+}
 async function reconcileEvents(config, events) {
   const serializedEvents = JSON.stringify(events);
   const manifestHash = createHash("sha256").update(serializedEvents, "utf8").digest("hex");
@@ -4300,8 +4323,20 @@ async function runOnce() {
   if (!config?.deviceToken) {
     throw new Error("\u8BBE\u5907\u5C1A\u672A\u914D\u5BF9\uFF0C\u8BF7\u5148\u767B\u5F55\u8BCD\u5143\u7528\u91CF\u5B98\u7F51\u751F\u6210\u914D\u5BF9\u7801");
   }
-  const scan = await scanUsage();
   const startedAt = (/* @__PURE__ */ new Date()).toISOString();
+  let heartbeatAt = null;
+  let heartbeatError = null;
+  try {
+    const heartbeat = await sendHeartbeat(config);
+    heartbeatAt = heartbeat.lastSeenAt || (/* @__PURE__ */ new Date()).toISOString();
+  } catch (error) {
+    heartbeatError = String(error && error.message ? error.message : error).slice(
+      0,
+      240
+    );
+    console.warn(`\u8BBE\u5907\u5FC3\u8DF3\u6682\u65F6\u5931\u8D25\uFF0C\u7EE7\u7EED\u68C0\u67E5\u7528\u91CF\uFF1A${heartbeatError}`);
+  }
+  const scan = await scanUsage();
   let accepted = 0;
   let deleted = 0;
   if (scan.needsReconcile) {
@@ -4320,6 +4355,9 @@ async function runOnce() {
     ok: true,
     startedAt,
     completedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    heartbeatAt,
+    heartbeatOk: Boolean(heartbeatAt),
+    heartbeatError,
     scannedChanges: scan.events.length,
     accepted,
     deleted

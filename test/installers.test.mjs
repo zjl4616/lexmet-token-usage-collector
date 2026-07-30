@@ -102,6 +102,10 @@ test("collector enforces fixed network targets and path-minimized state", async 
   );
   assert.match(
     source,
+    /https:\/\/api\.lexmet\.com\/api\/token\/v1\/devices\/heartbeat/,
+  );
+  assert.match(
+    source,
     /https:\/\/api\.lexmet\.com\/api\/token\/v1\/usage-events\/batch/,
   );
   assert.match(
@@ -109,6 +113,7 @@ test("collector enforces fixed network targets and path-minimized state", async 
     /https:\/\/api\.lexmet\.com\/api\/token\/v1\/usage-events\/reconcile/,
   );
   assert.match(source, /redirect: "error"/);
+  assert.match(source, /async function sendHeartbeat/);
   assert.doesNotMatch(source, /--endpoint|config\.endpoint|JSON\.parse\(line\)/);
   assert.match(source, /stateFileKey\(source\.id, source\.root, filePath\)/);
   assert.doesNotMatch(source, /nextFiles\[filePath\]/);

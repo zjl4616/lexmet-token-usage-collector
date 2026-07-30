@@ -18,16 +18,23 @@ import { pathToFileURL } from "node:url";
 import { JSONParser, TokenType } from "@streamparser/json";
 import pricingCatalog from "./generated-pricing-catalog.mjs";
 
-const VERSION = "0.3.7";
+const VERSION = "0.3.8";
 export const PRICING_VERSION = pricingCatalog.catalogVersion;
 const STATE_VERSION = 6;
 const PAIR_URL =
   "https://api.lexmet.com/api/token/v1/devices/pair";
+const HEARTBEAT_URL =
+  "https://api.lexmet.com/api/token/v1/devices/heartbeat";
 const UPLOAD_URL =
   "https://api.lexmet.com/api/token/v1/usage-events/batch";
 const RECONCILE_URL =
   "https://api.lexmet.com/api/token/v1/usage-events/reconcile";
-const ALLOWED_NETWORK_URLS = new Set([PAIR_URL, UPLOAD_URL, RECONCILE_URL]);
+const ALLOWED_NETWORK_URLS = new Set([
+  PAIR_URL,
+  HEARTBEAT_URL,
+  UPLOAD_URL,
+  RECONCILE_URL,
+]);
 const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
 const UPLOAD_REQUEST_TIMEOUT_MS = 120_000;
 const UPLOAD_BATCH_SIZE = 10;
@@ -1596,6 +1603,24 @@ async function uploadEvents(config, events) {
   return accepted;
 }
 
+async function sendHeartbeat(config) {
+  return fetchJson(
+    HEARTBEAT_URL,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.deviceToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ collectorVersion: VERSION }),
+    },
+    {
+      timeoutMs: 10_000,
+      attempts: 1,
+    },
+  );
+}
+
 async function reconcileEvents(config, events) {
   const serializedEvents = JSON.stringify(events);
   const manifestHash = createHash("sha256")
@@ -1642,8 +1667,20 @@ async function runOnce() {
   if (!config?.deviceToken) {
     throw new Error("设备尚未配对，请先登录词元用量官网生成配对码");
   }
-  const scan = await scanUsage();
   const startedAt = new Date().toISOString();
+  let heartbeatAt = null;
+  let heartbeatError = null;
+  try {
+    const heartbeat = await sendHeartbeat(config);
+    heartbeatAt = heartbeat.lastSeenAt || new Date().toISOString();
+  } catch (error) {
+    heartbeatError = String(error && error.message ? error.message : error).slice(
+      0,
+      240,
+    );
+    console.warn(`设备心跳暂时失败，继续检查用量：${heartbeatError}`);
+  }
+  const scan = await scanUsage();
   let accepted = 0;
   let deleted = 0;
   if (scan.needsReconcile) {
@@ -1662,6 +1699,9 @@ async function runOnce() {
     ok: true,
     startedAt,
     completedAt: new Date().toISOString(),
+    heartbeatAt,
+    heartbeatOk: Boolean(heartbeatAt),
+    heartbeatError,
     scannedChanges: scan.events.length,
     accepted,
     deleted,

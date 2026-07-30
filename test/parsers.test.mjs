@@ -46,7 +46,7 @@ test("collector merges resumed files into one monotonic session snapshot", () =>
   assert.equal(merged.totalTokens, 2000);
   assert.equal(merged.startedAt, earlier.startedAt);
   assert.equal(merged.endedAt, staleSplit.endedAt);
-  assert.equal(merged.collectorVersion, "0.3.7");
+  assert.equal(merged.collectorVersion, "0.3.8");
 });
 
 test("OpenAI pricing separates cached input and applies long-context rates", () => {
