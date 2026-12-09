@@ -5,16 +5,19 @@ import {
   chmod,
   mkdir,
   readFile,
-  readdir,
+  readdir as readdir2,
+  rename,
   rm,
+  rmdir,
   stat,
   writeFile
 } from "node:fs/promises";
-import { createReadStream, existsSync } from "node:fs";
+import { createReadStream, existsSync, realpathSync } from "node:fs";
 import { homedir, hostname, platform, arch } from "node:os";
-import path from "node:path";
-import { createHash, randomUUID } from "node:crypto";
-import { execFileSync, spawnSync } from "node:child_process";
+import path2 from "node:path";
+import { createHash as createHash2, randomUUID } from "node:crypto";
+import { execFileSync, spawnSync as spawnSync2 } from "node:child_process";
+import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 
 // ../../node_modules/.pnpm/@streamparser+json@0.0.22/node_modules/@streamparser/json/dist/mjs/utils/utf-8.js
@@ -928,14 +931,14 @@ var TokenParser = class {
     this.stack = [];
     opts = Object.assign(Object.assign({}, defaultOpts2), opts);
     if (opts.paths) {
-      this.paths = opts.paths.map((path2) => {
-        if (path2 === void 0 || path2 === "$*")
+      this.paths = opts.paths.map((path3) => {
+        if (path3 === void 0 || path3 === "$*")
           return void 0;
-        if (!path2.startsWith("$"))
-          throw new TokenParserError(`Invalid selector "${path2}". Should start with "$".`);
-        const pathParts = path2.split(".").slice(1);
+        if (!path3.startsWith("$"))
+          throw new TokenParserError(`Invalid selector "${path3}". Should start with "$".`);
+        const pathParts = path3.split(".").slice(1);
         if (pathParts.includes(""))
-          throw new TokenParserError(`Invalid selector "${path2}". ".." syntax not supported.`);
+          throw new TokenParserError(`Invalid selector "${path3}". ".." syntax not supported.`);
         return pathParts;
       });
     }
@@ -949,21 +952,21 @@ var TokenParser = class {
   shouldEmit() {
     if (!this.paths)
       return true;
-    return this.paths.some((path2) => {
+    return this.paths.some((path3) => {
       var _a;
-      if (path2 === void 0)
+      if (path3 === void 0)
         return true;
-      if (path2.length !== this.stack.length)
+      if (path3.length !== this.stack.length)
         return false;
-      for (let i = 0; i < path2.length - 1; i++) {
-        const selector2 = path2[i];
+      for (let i = 0; i < path3.length - 1; i++) {
+        const selector2 = path3[i];
         const key = this.stack[i + 1].key;
         if (selector2 === "*")
           continue;
         if (selector2 !== (key === null || key === void 0 ? void 0 : key.toString()))
           return false;
       }
-      const selector = path2[path2.length - 1];
+      const selector = path3[path3.length - 1];
       if (selector === "*")
         return true;
       return selector === ((_a = this.key) === null || _a === void 0 ? void 0 : _a.toString());
@@ -3010,22 +3013,886 @@ var generated_pricing_catalog_default = {
   }
 };
 
+// src/antigravity.mjs
+import { accessSync, constants } from "node:fs";
+import { lstat, readdir, realpath } from "node:fs/promises";
+import { execFile, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { devNull } from "node:os";
+import path from "node:path";
+var ANTIGRAVITY_SOURCE = "Antigravity";
+var ANTIGRAVITY_RETENTION_DAYS = 31;
+var MAX_METADATA_BYTES = 64 * 1024 * 1024;
+var MAX_SQLITE_CLI_METADATA_BYTES = 32 * 1024 * 1024;
+var MAX_TOKEN_COUNT = 1e12;
+var GOOGLE_PROVIDERS = /* @__PURE__ */ new Set([3, 24, 30]);
+var LEGACY_MODELS = /* @__PURE__ */ new Map([
+  [246, "gemini-2.5-pro"],
+  [312, "gemini-2.5-flash"],
+  [313, "gemini-2.5-flash-thinking"],
+  [329, "gemini-2.5-flash-thinking"],
+  [330, "gemini-2.5-flash-lite"],
+  [281, "claude-sonnet-4"],
+  [282, "claude-sonnet-4"],
+  [290, "claude-opus-4"],
+  [291, "claude-opus-4"],
+  [333, "claude-4.5-sonnet"],
+  [334, "claude-4.5-sonnet"],
+  [340, "claude-4.5-haiku"],
+  [341, "claude-4.5-haiku"],
+  [342, "gpt-oss-120b-medium"]
+]);
+function readVarint(bytes, cursor) {
+  let result = 0n;
+  for (let shift = 0n; shift <= 63n; shift += 7n) {
+    const byte = bytes[cursor.offset++];
+    if (byte === void 0 || shift === 63n && byte > 1) {
+      throw new Error("Invalid Antigravity protobuf varint");
+    }
+    result |= BigInt(byte & 127) << shift;
+    if ((byte & 128) === 0) return result;
+  }
+  throw new Error("Invalid Antigravity protobuf varint");
+}
+function fields(bytes, wanted) {
+  const result = /* @__PURE__ */ new Map();
+  if (!bytes) return result;
+  const cursor = { offset: 0 };
+  while (cursor.offset < bytes.length) {
+    const tag = readVarint(bytes, cursor);
+    const number = Number(tag >> 3n);
+    const wire = Number(tag & 7n);
+    if (number === 0 || number > 536870911) {
+      throw new Error("Invalid Antigravity protobuf tag");
+    }
+    let value;
+    if (wire === 0) {
+      value = readVarint(bytes, cursor);
+    } else {
+      const length = wire === 2 ? Number(readVarint(bytes, cursor)) : { 1: 8, 5: 4 }[wire];
+      if (!Number.isSafeInteger(length) || length > bytes.length - cursor.offset) {
+        throw new Error("Invalid Antigravity protobuf field length");
+      }
+      const end = cursor.offset + length;
+      if (wire === 2 && wanted.includes(number)) value = bytes.subarray(cursor.offset, end);
+      cursor.offset = end;
+    }
+    if (value === void 0 || !wanted.includes(number)) continue;
+    if (!result.has(number)) result.set(number, []);
+    result.get(number).push(value);
+  }
+  return result;
+}
+function firstBytes(values, number) {
+  return values.get(number)?.find(Buffer.isBuffer);
+}
+function uint(values, number) {
+  const value = values.get(number)?.findLast((item) => typeof item === "bigint");
+  if (value === void 0) return 0;
+  const count = Number(value);
+  if (!Number.isSafeInteger(count)) throw new Error("Antigravity protobuf value is out of range");
+  return count;
+}
+function readText(values, number, limit) {
+  const encoded = firstBytes(values, number);
+  if (!encoded?.length || encoded.length > limit) return null;
+  return encoded.toString("utf8").trim();
+}
+function modelName(values, ...keys) {
+  for (const key of keys) {
+    const raw = readText(values, key, 96);
+    const name = raw?.toLowerCase().replace(/^models\//, "").replace(/ \((high|medium|low|minimal|thinking|orchestrator)\)$/, "-$1").replaceAll(" ", "-");
+    if (name && /^(?:gemini-(?:\d|pro|flash|default)[a-z0-9.-]*|(?:claude|gpt)-[a-z0-9][a-z0-9.-]*)$/.test(name)) {
+      return name;
+    }
+  }
+  return null;
+}
+function timestamp(blob) {
+  const values = fields(blob, [1, 2]);
+  const seconds = uint(values, 1);
+  const nanos = uint(values, 2);
+  if (seconds <= 0 || nanos >= 1e9) return null;
+  const millis = new Date(seconds * 1e3 + Math.floor(nanos / 1e6));
+  return Number.isNaN(millis.getTime()) ? null : millis.toISOString();
+}
+function stepIndexes(values) {
+  const indexes = [];
+  for (const value of values.get(2) || []) {
+    if (typeof value === "bigint") {
+      indexes.push(Number(value));
+    } else {
+      const cursor = { offset: 0 };
+      while (cursor.offset < value.length) indexes.push(Number(readVarint(value, cursor)));
+    }
+  }
+  return [...new Set(indexes.filter(Number.isSafeInteger))];
+}
+function parseUsage(blob) {
+  if (!blob) return null;
+  const values = fields(blob, [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12]);
+  const cacheWriteTokens = uint(values, 4);
+  const cacheReadTokens = uint(values, 5);
+  const reasoningTokens = uint(values, 9);
+  const inputTokens = uint(values, 2) + cacheReadTokens + cacheWriteTokens;
+  const outputTokens = Math.max(uint(values, 3), uint(values, 10) + reasoningTokens);
+  const totalTokens = inputTokens + outputTokens;
+  if (totalTokens === 0) return null;
+  if (!Number.isSafeInteger(totalTokens) || totalTokens > MAX_TOKEN_COUNT) {
+    throw new Error("Antigravity token count is out of range");
+  }
+  const ids = /* @__PURE__ */ new Map();
+  for (const [kind, number] of [["response", 11], ["provider", 12], ["message", 7]]) {
+    const id = readText(values, number, 512);
+    if (id && /^[!-~]+$/.test(id)) ids.set(kind, id);
+  }
+  return {
+    ids,
+    modelId: uint(values, 1),
+    providerCode: uint(values, 6),
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    reasoningTokens,
+    totalTokens
+  };
+}
+function sameCounters(left, right) {
+  return left.inputTokens === right.inputTokens && left.outputTokens === right.outputTokens && left.cacheReadTokens === right.cacheReadTokens && left.cacheWriteTokens === right.cacheWriteTokens && left.reasoningTokens === right.reasoningTokens && (!left.modelId || !right.modelId || left.modelId === right.modelId);
+}
+function parseAttempts(values, primaryField, retryField) {
+  const primary = parseUsage(firstBytes(values, primaryField));
+  const attempts = [{ usage: primary, ordinal: 0 }];
+  let mirrorFound = false;
+  for (const [index, retry] of (values.get(retryField) || []).entries()) {
+    if (!Buffer.isBuffer(retry)) continue;
+    const retryFields = fields(retry, [2]);
+    const usage = parseUsage(firstBytes(retryFields, 2));
+    if (!usage) continue;
+    if (!mirrorFound && primary && sameCounters(primary, usage) && [...usage.ids].every(([kind, id]) => primary.ids.get(kind) === id)) {
+      mirrorFound = true;
+      continue;
+    }
+    attempts.push({ usage, ordinal: index + 1 });
+  }
+  return attempts.filter((attempt) => attempt.usage);
+}
+function parseGeneration(idx, blob) {
+  const root = fields(blob, [1, 2]);
+  const chatModel = firstBytes(root, 1);
+  if (!chatModel) throw new Error("Antigravity generation metadata is missing a model record");
+  const values = fields(chatModel, [3, 4, 9, 17, 19, 21]);
+  const timing = fields(firstBytes(values, 9), [4]);
+  return {
+    idx,
+    model: modelName(values, 19, 21),
+    modelId: uint(values, 3),
+    timestamp: timestamp(firstBytes(timing, 4)),
+    linkedSteps: stepIndexes(root),
+    attempts: parseAttempts(values, 4, 17)
+  };
+}
+function parseStep(idx, blob) {
+  const values = fields(blob, [1, 8, 9, 24, 28]);
+  const attempts = parseAttempts(values, 9, 28);
+  const model = fields(firstBytes(values, 24), [1, 7, 8, 12]);
+  return {
+    idx,
+    model: modelName(model, 12, 8),
+    modelId: uint(model, 1),
+    providerCode: uint(model, 7),
+    timestamp: timestamp(firstBytes(values, 1)) || timestamp(firstBytes(values, 8)),
+    attempts
+  };
+}
+function providerName(model, providerCode) {
+  if (model?.startsWith("gemini-")) return "Google";
+  if (model?.startsWith("claude-")) return "Anthropic";
+  if (model?.startsWith("gpt-")) return "OpenAI";
+  return GOOGLE_PROVIDERS.has(providerCode) ? "Google" : null;
+}
+function indexedValue(index, key, value) {
+  if (!index.has(key)) index.set(key, /* @__PURE__ */ new Set());
+  index.get(key).add(value);
+}
+function idKey(kind, id) {
+  return `${kind}:${id}`;
+}
+function identities(ids) {
+  return [...ids].map(([kind, id]) => idKey(kind, id));
+}
+function matchingIds(left, right) {
+  for (const kind of ["response", "provider"]) {
+    if (left.has(kind) && right.has(kind)) return left.get(kind) === right.get(kind);
+  }
+  return Boolean(left.get("message")) && left.get("message") === right.get("message");
+}
+function matchingAttempt(left, right, linked) {
+  if (!matchingIds(left.ids, right.ids)) return false;
+  return ["response", "provider"].some((kind) => left.ids.has(kind) && right.ids.has(kind)) || linked && sameCounters(left, right);
+}
+function conflictingProviderIds(left, right) {
+  for (const kind of ["response", "provider"]) {
+    if (left.has(kind) && right.has(kind)) return left.get(kind) !== right.get(kind);
+  }
+  return false;
+}
+function isIndexMirror(left, right) {
+  const conflicting = [...left.ids].some(([kind, id]) => right.ids.has(kind) && right.ids.get(kind) !== id);
+  return !conflicting && sameCounters(left, right);
+}
+function makeCall({ row, usage, models, startedAt, timestampRank, ids, location, generation, relatedModel }) {
+  const modelId = usage.modelId || row.modelId;
+  const explicitModel = !modelId || !row.modelId || modelId === row.modelId ? row.model : null;
+  const namedModel = explicitModel || relatedModel || models.get(modelId) || LEGACY_MODELS.get(modelId);
+  const provider = providerName(namedModel, usage.providerCode || row.providerCode);
+  const model = namedModel || (modelId && provider ? `antigravity-model-${modelId}` : null);
+  return {
+    ids,
+    location,
+    generation,
+    timestampRank,
+    modelRank: explicitModel ? 3 : namedModel ? 2 : model ? 1 : 0,
+    model,
+    provider,
+    startedAt,
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    cacheReadTokens: usage.cacheReadTokens,
+    cacheWriteTokens: usage.cacheWriteTokens,
+    reasoningTokens: usage.reasoningTokens,
+    totalTokens: usage.totalTokens
+  };
+}
+function earliestTimestamp(timestamps) {
+  return timestamps.filter(Boolean).sort()[0] || null;
+}
+function callsFromRows(generations, steps, conversationKey) {
+  const stepCalls = /* @__PURE__ */ new Map();
+  const stepIds = /* @__PURE__ */ new Map();
+  const stepTimes = /* @__PURE__ */ new Map();
+  const models = /* @__PURE__ */ new Map();
+  for (const row of [...generations, ...steps]) {
+    if (row.model && row.modelId && !models.has(row.modelId)) models.set(row.modelId, row.model);
+  }
+  for (const row of steps) {
+    if (row.timestamp) stepTimes.set(row.idx, row.timestamp);
+    for (const attempt of row.attempts) {
+      const record = { row, ...attempt };
+      indexedValue(stepCalls, row.idx, record);
+      for (const id of identities(attempt.usage.ids)) indexedValue(stepIds, id, record);
+    }
+  }
+  const matchedSteps = /* @__PURE__ */ new Set();
+  const calls = [];
+  for (const row of generations) {
+    const linked = row.linkedSteps.flatMap((index) => [...stepCalls.get(index) || []]);
+    const linkedTime = earliestTimestamp(row.linkedSteps.map((idx) => stepTimes.get(idx)));
+    for (const { usage, ordinal } of row.attempts) {
+      const related = new Set(
+        identities(usage.ids).flatMap((id) => [...stepIds.get(id) || []]).filter((step) => matchingAttempt(usage, step.usage, row.linkedSteps.includes(step.row.idx)))
+      );
+      for (const step of linked) {
+        if (step.ordinal === ordinal && isIndexMirror(usage, step.usage)) related.add(step);
+      }
+      const ids = new Map(usage.ids);
+      const matched = [];
+      for (const step of related) {
+        if (conflictingProviderIds(ids, step.usage.ids)) continue;
+        matched.push(step);
+        matchedSteps.add(step);
+        for (const [kind, id] of step.usage.ids) if (!ids.has(kind)) ids.set(kind, id);
+      }
+      const matchTime = earliestTimestamp(matched.map(({ row: step }) => step.timestamp));
+      const startedAt = row.timestamp || matchTime || linkedTime;
+      const location = ordinal === 0 && row.linkedSteps.length ? `step:${conversationKey}:${row.linkedSteps.reduce((min, idx) => Math.min(min, idx))}:0` : `generation:${conversationKey}:${row.idx}:${ordinal}`;
+      const relatedModel = matched.find(({ row: step }) => step.model && step.modelId && step.modelId === usage.modelId)?.row.model;
+      calls.push(makeCall({
+        row,
+        usage,
+        models,
+        startedAt,
+        ids,
+        location,
+        generation: true,
+        relatedModel,
+        timestampRank: row.timestamp ? 3 : matchTime ? 2 : linkedTime ? 1 : 0
+      }));
+    }
+  }
+  for (const attempts of stepCalls.values()) {
+    for (const step of attempts) {
+      if (matchedSteps.has(step)) continue;
+      const { row, usage, ordinal } = step;
+      calls.push(makeCall({
+        row,
+        usage,
+        models,
+        startedAt: row.timestamp,
+        ids: usage.ids,
+        location: `step:${conversationKey}:${row.idx}:${ordinal}`,
+        generation: false,
+        timestampRank: row.timestamp ? 2 : 0
+      }));
+    }
+  }
+  return calls;
+}
+function compareCalls(left, right) {
+  return right.ids.size - left.ids.size || Number(right.generation) - Number(left.generation) || right.timestampRank - left.timestampRank || right.modelRank - left.modelRank || right.totalTokens - left.totalTokens || left.location.localeCompare(right.location);
+}
+function canMergeCall(group, call) {
+  if (group.model.provider && call.provider && group.model.provider !== call.provider) return false;
+  if (group.ids.has("response") && call.ids.has("response")) {
+    return group.ids.get("response") === call.ids.get("response");
+  }
+  if (group.ids.has("provider") && call.ids.has("provider")) {
+    return group.ids.get("provider") === call.ids.get("provider");
+  }
+  return group.locations.has(call.location) && sameCounters(group.counts, call) && (group.ids.size === 0 || call.ids.size === 0 || matchingIds(group.ids, call.ids));
+}
+function deduplicateCalls(calls, now) {
+  const index = /* @__PURE__ */ new Map();
+  const groups = [];
+  for (const call of calls.sort(compareCalls)) {
+    const keys = [...identities(call.ids), call.location];
+    const candidates = new Set(keys.flatMap((key) => [...index.get(key) || []]));
+    let group = [...candidates].find((candidate) => canMergeCall(candidate, call));
+    if (!group) {
+      group = { ids: /* @__PURE__ */ new Map(), locations: /* @__PURE__ */ new Set(), counts: call, time: call, model: call };
+      groups.push(group);
+    }
+    for (const [kind, id] of call.ids) if (!group.ids.has(kind)) group.ids.set(kind, id);
+    group.locations.add(call.location);
+    for (const key of keys) indexedValue(index, key, group);
+    const current = group.counts;
+    if (call.generation && !current.generation || call.generation === current.generation && call.totalTokens > current.totalTokens) {
+      group.counts = call;
+    }
+    const timing = group.time;
+    if (call.timestampRank > timing.timestampRank || call.timestampRank === timing.timestampRank && call.startedAt < timing.startedAt) {
+      group.time = call;
+    }
+    if (call.provider && (!group.model.provider || call.modelRank > group.model.modelRank)) {
+      group.model = call;
+    }
+  }
+  const recentFrom = now.getTime() - ANTIGRAVITY_RETENTION_DAYS * 864e5;
+  const events = [];
+  let unattributedCalls = 0;
+  let excludedCalls = 0;
+  for (const group of groups) {
+    const startedAt = group.time.startedAt;
+    const time = Date.parse(startedAt);
+    if (Number.isFinite(time) && time < recentFrom) continue;
+    const { model, provider } = group.model;
+    if (provider === "Anthropic" || provider === "OpenAI") {
+      excludedCalls += 1;
+      continue;
+    }
+    const responseId = group.ids.get("response");
+    if (!startedAt || !model?.startsWith("gemini-") || provider !== "Google" || !responseId || time > now.getTime()) {
+      unattributedCalls += 1;
+      continue;
+    }
+    const digest = createHash("sha256").update(`antigravity
+response:${responseId}`).digest("hex");
+    const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens, totalTokens } = group.counts;
+    events.push({
+      eventId: `agy-${digest}`,
+      source: ANTIGRAVITY_SOURCE,
+      provider,
+      model,
+      startedAt,
+      inputTokens,
+      outputTokens,
+      cacheReadTokens,
+      cacheWriteTokens,
+      reasoningTokens,
+      totalTokens
+    });
+  }
+  events.sort((left, right) => left.startedAt.localeCompare(right.startedAt) || left.eventId.localeCompare(right.eventId));
+  return { events, unattributedCalls, excludedCalls };
+}
+function* executableCandidates(name, directories) {
+  const paths = new Set(directories.filter(Boolean).map((directory) => path.resolve(directory, name)));
+  for (const candidate of paths) {
+    try {
+      accessSync(candidate, constants.X_OK);
+      yield candidate;
+    } catch {
+    }
+  }
+}
+function cliName(name) {
+  return process.platform === "win32" ? `${name}.exe` : name;
+}
+function cliCandidates(name, directories = []) {
+  return executableCandidates(cliName(name), [
+    ...directories,
+    ...(process.env.PATH || "").split(path.delimiter)
+  ]);
+}
+async function sqliteRuntime({ sqliteOnly = false, nativeOnly = false } = {}) {
+  if (!sqliteOnly) {
+    try {
+      const { DatabaseSync } = await import("node:sqlite");
+      const database = new DatabaseSync(":memory:");
+      try {
+        const [row] = database.prepare("SELECT 1 AS ok").iterate();
+        if (row?.ok === 1) {
+          return { mode: "node:sqlite", DatabaseSync };
+        }
+      } finally {
+        database.close();
+      }
+    } catch {
+    }
+  }
+  if (!nativeOnly) {
+    const configured = process.env.TOKEN_USAGE_SQLITE_PATH;
+    const preferred = configured && path.isAbsolute(configured) && path.basename(configured).toLowerCase() === cliName("sqlite3") ? path.dirname(configured) : null;
+    for (const sqlite of cliCandidates("sqlite3", [preferred, path.dirname(process.execPath)])) {
+      const probe = spawnSync(sqlite, ["-init", devNull, "-batch", "-readonly", ":memory:", "SELECT 1;"], {
+        encoding: "utf8",
+        timeout: 2e3,
+        windowsHide: true
+      });
+      if (probe.status === 0 && probe.stdout?.trim() === "1") return { mode: "sqlite3", sqlite };
+    }
+  }
+  return { mode: null };
+}
+async function antigravitySqliteRuntime(options) {
+  const runtime = await sqliteRuntime(options);
+  return { mode: runtime.mode, executable: runtime.sqlite ?? null };
+}
+function usageQuery(withGeneration, withSteps, text = false) {
+  const maxBytes = text ? MAX_SQLITE_CLI_METADATA_BYTES : MAX_METADATA_BYTES;
+  const project = (column) => {
+    const projection = text ? `hex(${column})` : column;
+    return `CASE WHEN typeof(${column})='blob' AND length(${column})=0 THEN '-' WHEN typeof(${column})='blob' AND length(${column})<=${maxBytes} THEN ${projection} END`;
+  };
+  const index = "CASE WHEN typeof(idx)='integer' THEN idx END AS idx";
+  const generation = `SELECT 0 AS kind, ${index}, ${project("data")} AS blob FROM gen_metadata`;
+  const steps = `SELECT 1 AS kind, ${index}, ${project("metadata")} AS blob FROM steps WHERE metadata IS NOT NULL`;
+  return `${[withGeneration && generation, withSteps && steps].filter(Boolean).join(" UNION ALL ")} ORDER BY kind, idx;`;
+}
+var USAGE_TABLE_QUERY = "SELECT lower(name) AS name FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE IN ('gen_metadata','steps');";
+var SQLITE_READ_PRAGMAS = "PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;";
+function queryNative(runtime, filePath, visit) {
+  const database = new runtime.DatabaseSync(filePath, { readOnly: true });
+  try {
+    database.exec(`${SQLITE_READ_PRAGMAS} PRAGMA busy_timeout=1500; BEGIN;`);
+    const tables = new Set(database.prepare(USAGE_TABLE_QUERY).all().map(({ name }) => name));
+    if (!tables.size) return false;
+    const query = usageQuery(tables.has("gen_metadata"), tables.has("steps"));
+    for (const row of database.prepare(query).iterate()) visit(row);
+    return true;
+  } finally {
+    database.close();
+  }
+}
+function sqliteCliQuery(runtime, filePath, query) {
+  const result = spawnSync(runtime.sqlite, [
+    "-init",
+    devNull,
+    "-batch",
+    "-bail",
+    "-readonly",
+    "-noheader",
+    "-separator",
+    "	",
+    filePath,
+    `${SQLITE_READ_PRAGMAS} ${query}`
+  ], { encoding: "utf8", timeout: 8e3, maxBuffer: 128 * 1024 * 1024, windowsHide: true });
+  if (result.status !== 0) throw new Error("Antigravity SQLite metadata query failed");
+  return result.stdout;
+}
+function queryCli(runtime, filePath, visit) {
+  const tables = new Set(sqliteCliQuery(runtime, filePath, USAGE_TABLE_QUERY).trim().split(/\r?\n/));
+  const hasGeneration = tables.has("gen_metadata");
+  const hasSteps = tables.has("steps");
+  if (!hasGeneration && !hasSteps) return false;
+  const query = usageQuery(hasGeneration, hasSteps, true);
+  for (const line of sqliteCliQuery(runtime, filePath, query).split(/\r?\n/)) {
+    if (!line) continue;
+    const [kind, idx, blob] = line.split("	");
+    visit({ kind: Number(kind), idx: /^-?\d+$/.test(idx) ? Number(idx) : NaN, blob });
+  }
+  return true;
+}
+var PROFILE_ID = /^[a-f0-9]{64}$/;
+var SQLITE_FILE = /\.(?:db|sqlite3?)$/i;
+var LEGACY_CONVERSATION_FILE = /\.(?:pb|jsonl?)(?:\.gz)?$/i;
+var SQLITE_WAL_FILE = /\.(?:db|sqlite3?)-wal$/i;
+function t3AntigravityBase(homeDir) {
+  return path.join(homeDir, ".t3", "userdata", "providers", "antigravity");
+}
+function t3AntigravityDirectory(homeDir, profileId) {
+  if (!PROFILE_ID.test(profileId || "")) throw new Error("T3 Antigravity \u5B9E\u4F8B\u6807\u8BC6\u65E0\u6548");
+  return path.join(t3AntigravityBase(homeDir), profileId);
+}
+function emptyConversations(errors = 0) {
+  return { found: false, files: [], unsupported: [], errors };
+}
+function isWithinDirectory(directory, base) {
+  const relative = path.relative(base, directory);
+  return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+async function inspectConversations(base, storage) {
+  const inventory = emptyConversations();
+  let root;
+  let rootExists = false;
+  try {
+    const realBase = await realpath(base);
+    const designated = path.join(realBase, storage, "conversations");
+    await lstat(designated);
+    rootExists = true;
+    root = await realpath(designated);
+    if (!isWithinDirectory(root, realBase)) return emptyConversations(1);
+  } catch (error) {
+    return emptyConversations(Number(rootExists || error.code !== "ENOENT"));
+  }
+  const pending = [root];
+  while (pending.length) {
+    const directory = pending.pop();
+    let entries;
+    try {
+      entries = await readdir(directory, { withFileTypes: true });
+      inventory.found = true;
+    } catch {
+      inventory.errors += 1;
+      continue;
+    }
+    const databaseNames = new Set(entries.filter((entry) => entry.isFile() && SQLITE_FILE.test(entry.name)).map((entry) => entry.name));
+    for (const entry of entries) {
+      const filePath = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        pending.push(filePath);
+      } else if (entry.isSymbolicLink()) {
+        inventory.errors += 1;
+      } else if (entry.isFile()) {
+        if (databaseNames.has(entry.name)) inventory.files.push(filePath);
+        else if (LEGACY_CONVERSATION_FILE.test(entry.name)) inventory.unsupported.push(filePath);
+        else if (SQLITE_WAL_FILE.test(entry.name) && !databaseNames.has(entry.name.replace(/-wal$/i, ""))) inventory.unsupported.push(filePath);
+      }
+    }
+  }
+  return inventory;
+}
+function hasConversations({ files, unsupported }) {
+  return files.length > 0 || unsupported.length > 0;
+}
+async function inspectT3Profile(homeDir, profileId) {
+  const directory = t3AntigravityDirectory(homeDir, profileId);
+  try {
+    if (!(await lstat(directory)).isDirectory()) return emptyConversations(1);
+  } catch (error) {
+    return emptyConversations(Number(error.code !== "ENOENT"));
+  }
+  return inspectConversations(directory, "antigravity-acp");
+}
+async function discoverT3Profiles(homeDir) {
+  let entries;
+  try {
+    entries = await readdir(t3AntigravityBase(homeDir), { withFileTypes: true });
+  } catch (error) {
+    return { profiles: [], errors: Number(error.code !== "ENOENT") };
+  }
+  const profileIds = entries.filter((entry) => PROFILE_ID.test(entry.name)).map((entry) => entry.name).sort();
+  const profiles = [];
+  let errors = 0;
+  for (const id of profileIds) {
+    const inventory = await inspectT3Profile(homeDir, id);
+    errors += inventory.errors;
+    if (hasConversations(inventory)) profiles.push({ id, inventory });
+  }
+  return { profiles, errors };
+}
+async function listAntigravityT3Profiles(homeDir) {
+  const { profiles } = await discoverT3Profiles(homeDir);
+  return profiles.map(({ id }) => id);
+}
+async function discoverDatabases(homeDir, t3Profile, scope) {
+  const defaultOnly = scope === "default";
+  if (t3Profile) {
+    if (defaultOnly) throw new Error("Antigravity source selection is ambiguous");
+    const inventory = await inspectT3Profile(homeDir, t3Profile);
+    return {
+      ...inventory,
+      roots: { t3: inventory.found },
+      scope: "t3",
+      t3Candidates: Number(hasConversations(inventory)),
+      profileRequired: false
+    };
+  }
+  const gemini = path.join(homeDir, ".gemini");
+  const locations = [
+    ["desktop", gemini, "antigravity"],
+    ["desktop", gemini, "antigravity-ide"],
+    ["desktop", path.join(homeDir, ".config"), "antigravity"],
+    ["cli", gemini, "antigravity-cli"],
+    ["cli", gemini, "antigravity-acp"]
+  ];
+  const [inventories, backup, t3] = await Promise.all([
+    Promise.all(locations.map(([, base, storage]) => inspectConversations(base, storage))),
+    inspectConversations(gemini, "antigravity-backup"),
+    defaultOnly ? { profiles: [], errors: 0 } : discoverT3Profiles(homeDir)
+  ]);
+  const roots = { desktop: false, cli: false };
+  const files = /* @__PURE__ */ new Set();
+  const unsupported = new Set(backup.unsupported);
+  let defaultErrors = 0;
+  for (const [index, inventory] of inventories.entries()) {
+    const scope2 = locations[index][0];
+    roots[scope2] ||= inventory.found;
+    defaultErrors += inventory.errors;
+    for (const file of inventory.files) files.add(file);
+    for (const file of inventory.unsupported) unsupported.add(file);
+  }
+  const defaultActive = inventories.some(hasConversations);
+  for (const file of backup.files) {
+    if (!files.has(file)) unsupported.add(file);
+  }
+  const { profiles } = t3;
+  const t3Candidates = profiles.length;
+  const profileRequired = t3Candidates > 1 || defaultActive && t3Candidates > 0;
+  const selection = { hasDefault: defaultActive, profiles: profiles.map(({ id }) => id), required: profileRequired };
+  if (!defaultActive && !defaultErrors && !t3.errors && t3Candidates === 1) {
+    const { inventory } = profiles[0];
+    return {
+      ...inventory,
+      roots: { t3: true },
+      scope: "t3",
+      t3Candidates,
+      profileRequired,
+      selection,
+      unsupported: [.../* @__PURE__ */ new Set([...unsupported, ...inventory.unsupported])],
+      errors: inventory.errors + backup.errors
+    };
+  }
+  return {
+    files: [...files],
+    roots,
+    unsupported: [...unsupported],
+    scope: !defaultActive && (profileRequired || t3.errors || t3Candidates > 0) ? null : "default",
+    errors: defaultErrors + backup.errors + t3.errors,
+    t3Candidates,
+    profileRequired,
+    selection
+  };
+}
+async function antigravitySourceSelection(homeDir) {
+  const { selection } = await discoverDatabases(homeDir);
+  return selection;
+}
+function scanState({
+  profileRequired,
+  files,
+  sqlite,
+  supportedFiles,
+  failedFiles,
+  unsupportedFiles,
+  unsupportedSessions,
+  invalidRows,
+  unattributedCalls
+}) {
+  if (profileRequired) return "profile_required";
+  if (files && !sqlite) return "sqlite_unavailable";
+  if (failedFiles || invalidRows || unattributedCalls) return "partial";
+  if (supportedFiles) return unsupportedFiles || unsupportedSessions ? "partial" : "complete";
+  return unsupportedFiles || unsupportedSessions ? "unsupported" : "no_source";
+}
+async function readAntigravityUsage({ homeDir, now, sqliteOnly = false, t3Profile, scope: requestedScope }) {
+  const discovery = await discoverDatabases(homeDir, t3Profile, requestedScope);
+  const { files, roots, errors, unsupported, scope, t3Candidates, profileRequired } = discovery;
+  const runtime = await sqliteRuntime({ sqliteOnly });
+  const calls = [];
+  let failedFiles = errors;
+  let supportedFiles = 0;
+  let unsupportedFiles = 0;
+  let invalidRows = 0;
+  const verifiedConversations = /* @__PURE__ */ new Set();
+  if (runtime.mode) {
+    const query = runtime.DatabaseSync ? queryNative : queryCli;
+    for (const filePath of files.sort()) {
+      const generations = [];
+      const steps = [];
+      try {
+        const exists = query(runtime, filePath, (row) => {
+          if (row.blob === "-") return;
+          try {
+            if (!row.blob || !Number.isSafeInteger(row.idx)) throw new Error("Invalid Antigravity metadata row");
+            const blob = typeof row.blob === "string" ? Buffer.from(row.blob, "hex") : Buffer.from(row.blob.buffer, row.blob.byteOffset, row.blob.byteLength);
+            const metadata = row.kind === 0 ? parseGeneration(row.idx, blob) : parseStep(row.idx, blob);
+            (row.kind === 0 ? generations : steps).push(metadata);
+          } catch {
+            invalidRows += 1;
+          }
+        });
+        if (exists) {
+          supportedFiles += 1;
+          if (generations.length || steps.length) verifiedConversations.add(filePath.replace(SQLITE_FILE, ""));
+        } else {
+          unsupportedFiles += 1;
+        }
+      } catch {
+        failedFiles += 1;
+        continue;
+      }
+      const conversation = path.basename(filePath).replace(SQLITE_FILE, "");
+      for (const call of callsFromRows(generations, steps, conversation)) calls.push(call);
+    }
+  }
+  const { events, unattributedCalls, excludedCalls } = deduplicateCalls(calls, now || /* @__PURE__ */ new Date());
+  const coverage = {
+    roots,
+    sqlite: runtime.mode,
+    scope,
+    files: files.length,
+    supportedFiles,
+    failedFiles,
+    unsupportedFiles,
+    unsupportedSessions: unsupported.filter((filePath) => !LEGACY_CONVERSATION_FILE.test(filePath) || !verifiedConversations.has(filePath.replace(LEGACY_CONVERSATION_FILE, ""))).length,
+    invalidRows,
+    unattributedCalls,
+    excludedCalls,
+    t3Candidates
+  };
+  const state = scanState({ ...coverage, profileRequired });
+  return { events, ...coverage, state, complete: state === "complete" };
+}
+function agyExecutable(homeDir) {
+  const directories = [path.join(homeDir, ".local", "bin")];
+  if (process.platform === "win32") {
+    const local = process.env.LOCALAPPDATA || path.join(homeDir, "AppData", "Local");
+    directories.push(path.join(local, "agy", "bin"));
+  }
+  return cliCandidates("agy", directories).next().value ?? null;
+}
+async function antigravityDoctor(homeDir, t3Profile, { scope } = {}) {
+  const { events, ...coverage } = await readAntigravityUsage({ homeDir, t3Profile, scope });
+  return { ...coverage, agy: Boolean(agyExecutable(homeDir)) };
+}
+function parseAntigravityQuota(value, observedAt = /* @__PURE__ */ new Date()) {
+  if (value?.status !== "SUCCESS" || value?.command?.name !== "usage") return null;
+  const groups = value?.command?.data?.groups;
+  if (!Array.isArray(groups) || Number.isNaN(observedAt.getTime())) return null;
+  const windows = /* @__PURE__ */ new Map();
+  for (const group of groups) {
+    const name = group?.name;
+    if (typeof name !== "string" || !/\bgemini\b/i.test(name) || !/^[a-z0-9][a-z0-9 .()+&/-]{0,47}$/i.test(name) || !Array.isArray(group.buckets)) continue;
+    for (const bucket of group.buckets) {
+      const window = bucket?.window;
+      const remainingFraction = bucket?.remaining_fraction;
+      if (typeof window !== "string" || !/^[a-z0-9][a-z0-9_-]{0,31}$/i.test(window) || typeof remainingFraction !== "number" || !Number.isFinite(remainingFraction) || remainingFraction < 0 || remainingFraction > 1) continue;
+      let resetAt = null;
+      const time = bucket.reset_time;
+      if (time !== void 0 && time !== null && time !== "") {
+        if (typeof time !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(time) || !Number.isFinite(Date.parse(time))) continue;
+        if (Date.parse(time) > 0) resetAt = new Date(time).toISOString();
+      }
+      const key = `${name}
+${window}`;
+      if (!windows.has(key)) windows.set(key, { group: name, window, remainingFraction, resetAt });
+    }
+  }
+  if (!windows.size || windows.size > 20) return null;
+  return { observedAt: observedAt.toISOString(), windows: [...windows.values()] };
+}
+async function readAntigravityQuota(homeDir, t3Profile) {
+  const agy = agyExecutable(homeDir);
+  if (!agy) return null;
+  let env;
+  if (t3Profile) {
+    const usageHome = path.join(t3AntigravityDirectory(homeDir, t3Profile), "usage-home");
+    try {
+      accessSync(path.join(usageHome, ".gemini"), constants.R_OK);
+    } catch {
+      return null;
+    }
+    env = { ...process.env };
+    for (const key of Object.keys(env)) {
+      if (/^(?:GEMINI_.*|GOOGLE_API_KEY|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_.*|GOOGLE_GENAI_USE_VERTEXAI|GCLOUD_PROJECT|CLOUDSDK_CORE_PROJECT|AGY_ACP_.*)$/i.test(key)) {
+        delete env[key];
+      }
+    }
+    Object.assign(env, {
+      HOME: usageHome,
+      USERPROFILE: usageHome,
+      SSH_CONNECTION: env.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
+      AGY_ACP_FORCE_FILE_STORAGE: "1",
+      AGY_CLI_DISABLE_AUTO_UPDATE: "true"
+    });
+  }
+  return new Promise((resolve) => {
+    const child = execFile(agy, ["usage", "--json"], {
+      cwd: homeDir,
+      env,
+      encoding: "utf8",
+      timeout: 15e3,
+      killSignal: "SIGKILL",
+      maxBuffer: 256 * 1024,
+      windowsHide: true
+    }, (error, stdout) => {
+      if (error) return resolve(null);
+      try {
+        resolve(parseAntigravityQuota(JSON.parse(stdout)));
+      } catch {
+        resolve(null);
+      }
+    });
+    child.stdin.end();
+  });
+}
+
 // src/token-usage-collector.mjs
-var VERSION = "0.3.8";
+var VERSION = "0.4.3";
 var PRICING_VERSION = generated_pricing_catalog_default.catalogVersion;
-var STATE_VERSION = 6;
+var STATE_VERSION = 7;
 var PAIR_URL = "https://api.lexmet.com/api/token/v1/devices/pair";
 var HEARTBEAT_URL = "https://api.lexmet.com/api/token/v1/devices/heartbeat";
 var UPLOAD_URL = "https://api.lexmet.com/api/token/v1/usage-events/batch";
 var RECONCILE_URL = "https://api.lexmet.com/api/token/v1/usage-events/reconcile";
+var ANTIGRAVITY_UPLOAD_URL = "https://api.lexmet.com/api/token/v1/antigravity/events";
 var ALLOWED_NETWORK_URLS = /* @__PURE__ */ new Set([
   PAIR_URL,
   HEARTBEAT_URL,
   UPLOAD_URL,
-  RECONCILE_URL
+  RECONCILE_URL,
+  ANTIGRAVITY_UPLOAD_URL
 ]);
 var DEFAULT_REQUEST_TIMEOUT_MS = 2e4;
 var UPLOAD_REQUEST_TIMEOUT_MS = 12e4;
+var ANTIGRAVITY_UPLOAD_BATCH_SIZE = 100;
+var ANTIGRAVITY_STATUS_COUNTS = [
+  "files",
+  "supportedFiles",
+  "failedFiles",
+  "unsupportedFiles",
+  "unsupportedSessions",
+  "invalidRows",
+  "unattributedCalls",
+  "excludedCalls",
+  "t3Candidates"
+];
+var ANTIGRAVITY_INCOMPLETE_MESSAGES = {
+  sqlite_unavailable: "SQLite unavailable. Use a Node.js version with node:sqlite or install a compatible sqlite3 and rerun repair.",
+  no_source: "No readable Antigravity usage source found. Run token-usage doctor and check where this account stores conversations.",
+  unsupported: "Existing Antigravity data uses a storage format this collector cannot read.",
+  partial: "Some Antigravity records could not be read. The next scheduled run will retry.",
+  profile_required: "Choose a T3 ID from token-usage antigravity-profiles or use default for desktop/CLI, then rerun repair with --antigravity-t3-profile (Windows: -AntigravityT3Profile).",
+  upload_failed: "Antigravity upload was not fully acknowledged. The next scheduled run will retry."
+};
+var SHANGHAI_DATE_FORMAT = new Intl.DateTimeFormat("en", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit"
+});
 var MAX_JSONL_RECORD_BYTES = 8 * 1024 * 1024;
 var MAX_JSON_DEPTH = 64;
 var MAX_JSON_STRING_LENGTH = 1024 * 1024;
@@ -3060,15 +3927,21 @@ var CLAUDE_PROJECTION_PATHS = [
   "$.message.usage.cache_creation.ephemeral_5m_input_tokens",
   "$.message.usage.cache_creation.ephemeral_1h_input_tokens"
 ];
-var HOME_DIR = process.env.TOKEN_USAGE_HOME || homedir();
-var DATA_DIR = process.env.TOKEN_USAGE_DATA_DIR || (process.platform === "win32" ? path.join(
-  process.env.LOCALAPPDATA || path.join(HOME_DIR, "AppData", "Local"),
+var HERMES_API_CALL_PATTERN = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}) INFO \[([^\]]+)\] agent\.conversation_loop: API call #[^:]+: model=(\S+) provider=(\S+) in=(\d+) out=(\d+) total=(\d+)(?: latency=\S+s)?(?: cache=(\d+)\/\d+ \([^)]*\))?/;
+var HOME_DIR = path2.resolve(process.env.TOKEN_USAGE_HOME || homedir());
+var DATA_DIR = process.env.TOKEN_USAGE_DATA_DIR ? path2.resolve(process.env.TOKEN_USAGE_DATA_DIR) : process.platform === "win32" ? path2.join(
+  process.env.LOCALAPPDATA || path2.join(HOME_DIR, "AppData", "Local"),
   "TokenUsage"
-) : path.join(HOME_DIR, ".token-usage"));
-var CONFIG_PATH = path.join(DATA_DIR, "config.json");
-var STATE_PATH = path.join(DATA_DIR, "state.json");
-var STATUS_PATH = path.join(DATA_DIR, "status.json");
-var LOG_PATH = path.join(DATA_DIR, "collector.log");
+) : path2.join(HOME_DIR, ".token-usage");
+var CONFIG_PATH = path2.join(DATA_DIR, "config.json");
+var STATE_PATH = path2.join(DATA_DIR, "state.json");
+var ANTIGRAVITY_STATE_PATH = path2.join(DATA_DIR, "antigravity-state.json");
+var STATUS_PATH = path2.join(DATA_DIR, "status.json");
+var LOG_PATH = path2.join(DATA_DIR, "collector.log");
+var RUN_LOCK_DIR = path2.join(DATA_DIR, ".sync-lock");
+function asObject(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+}
 function numberValue(value) {
   return Number.isFinite(Number(value)) ? Math.max(0, Math.trunc(Number(value))) : 0;
 }
@@ -3076,9 +3949,9 @@ function normalizedModelName(value) {
   return String(value || "").trim().toLowerCase().replace(/[._\s]+/g, "-").replace(/-+/g, "-");
 }
 var catalogModelNames = /* @__PURE__ */ new Map();
-for (const modelName of Object.keys(generated_pricing_catalog_default.models)) {
-  catalogModelNames.set(modelName.toLowerCase(), modelName);
-  catalogModelNames.set(normalizedModelName(modelName), modelName);
+for (const modelName2 of Object.keys(generated_pricing_catalog_default.models)) {
+  catalogModelNames.set(modelName2.toLowerCase(), modelName2);
+  catalogModelNames.set(normalizedModelName(modelName2), modelName2);
 }
 for (const [alias, target] of Object.entries(generated_pricing_catalog_default.aliases || {})) {
   catalogModelNames.set(alias.toLowerCase(), target);
@@ -3306,7 +4179,7 @@ function projectedUsage(record, prefix, fieldNames) {
   return found ? usage : null;
 }
 async function parseCodexFile(filePath) {
-  let sessionId = path.basename(filePath, ".jsonl");
+  let sessionId = path2.basename(filePath, ".jsonl");
   let startedAt = null;
   let endedAt = null;
   let model = "unknown";
@@ -3318,9 +4191,9 @@ async function parseCodexFile(filePath) {
   let sessionMetaSeen = false;
   const cumulativeUsageSignatures = /* @__PURE__ */ new Set();
   await readProjectedJsonLines(filePath, CODEX_PROJECTION_PATHS, (record) => {
-    const timestamp = typeof record.timestamp === "string" ? record.timestamp : null;
-    if (timestamp && !startedAt) startedAt = timestamp;
-    if (timestamp) endedAt = timestamp;
+    const timestamp2 = typeof record.timestamp === "string" ? record.timestamp : null;
+    if (timestamp2 && !startedAt) startedAt = timestamp2;
+    if (timestamp2) endedAt = timestamp2;
     if (record.type === "session_meta") {
       if (sessionMetaSeen) return;
       sessionMetaSeen = true;
@@ -3414,16 +4287,16 @@ async function parseCodexFile(filePath) {
   };
 }
 async function parseClaudeFile(filePath) {
-  let sessionId = path.basename(filePath, ".jsonl");
+  let sessionId = path2.basename(filePath, ".jsonl");
   let startedAt = null;
   let endedAt = null;
   let model = "unknown";
   const messages = /* @__PURE__ */ new Map();
   await readProjectedJsonLines(filePath, CLAUDE_PROJECTION_PATHS, (record) => {
     if (typeof record.sessionId === "string") sessionId = record.sessionId;
-    const timestamp = typeof record.timestamp === "string" ? record.timestamp : null;
-    if (timestamp && !startedAt) startedAt = timestamp;
-    if (timestamp) endedAt = timestamp;
+    const timestamp2 = typeof record.timestamp === "string" ? record.timestamp : null;
+    if (timestamp2 && !startedAt) startedAt = timestamp2;
+    if (timestamp2) endedAt = timestamp2;
     if (record.type !== "assistant") return;
     const usage = projectedUsage(record, "message.usage", [
       "input_tokens",
@@ -3437,7 +4310,7 @@ async function parseClaudeFile(filePath) {
     if (typeof record["message.model"] === "string" && record["message.model"] !== "<synthetic>") {
       model = record["message.model"];
     }
-    const key = typeof record["message.id"] === "string" && record["message.id"] || typeof record.uuid === "string" && record.uuid || `${timestamp || "unknown"}-${messages.size}`;
+    const key = typeof record["message.id"] === "string" && record["message.id"] || typeof record.uuid === "string" && record.uuid || `${timestamp2 || "unknown"}-${messages.size}`;
     const previous = messages.get(key);
     if (!previous || usageTotal(usage) >= usageTotal(previous.usage)) {
       messages.set(key, { usage, model });
@@ -3502,15 +4375,203 @@ async function parseClaudeFile(filePath) {
     collectorVersion: VERSION
   };
 }
+function hermesTimestamp(value) {
+  if (typeof value !== "string" || !value) return null;
+  const parsed = new Date(value.replace(" ", "T").replace(",", "."));
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+function parseHermesLogLine(line) {
+  const match = HERMES_API_CALL_PATTERN.exec(String(line || ""));
+  if (!match) return null;
+  const startedAt = hermesTimestamp(match[1]);
+  if (!startedAt) return null;
+  const promptTokens = numberValue(match[5]);
+  const outputTokens = numberValue(match[6]);
+  const cacheReadTokens = Math.min(promptTokens, numberValue(match[8]));
+  if (promptTokens + outputTokens <= 0) return null;
+  return {
+    sessionId: match[2],
+    model: match[3],
+    provider: inferProvider(match[3], match[4]),
+    startedAt,
+    inputTokens: promptTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens: 0,
+    reasoningTokens: 0,
+    totalTokens: promptTokens + outputTokens
+  };
+}
+async function parseHermesLogFile(filePath) {
+  const records = [];
+  let content = "";
+  try {
+    content = await readFile(filePath, "utf8");
+  } catch {
+    return records;
+  }
+  for (const line of content.split(/\r?\n/)) {
+    const record = parseHermesLogLine(line);
+    if (record) records.push(record);
+  }
+  return records;
+}
+function aggregateHermesUsage(target, record) {
+  target.calls += 1;
+  target.inputTokens += Math.max(
+    0,
+    numberValue(record.inputTokens) - numberValue(record.cacheReadTokens) - numberValue(record.cacheWriteTokens)
+  );
+  target.outputTokens += numberValue(record.outputTokens);
+  target.cacheReadTokens += numberValue(record.cacheReadTokens);
+  target.cacheWriteTokens += numberValue(record.cacheWriteTokens);
+  target.reasoningTokens += numberValue(record.reasoningTokens);
+  target.totalTokens += numberValue(record.totalTokens);
+}
+function hermesUsageResidual(row, logged) {
+  const inputTokens = Math.max(
+    0,
+    numberValue(row.input_tokens) - numberValue(logged?.inputTokens)
+  );
+  const outputTokens = Math.max(
+    0,
+    numberValue(row.output_tokens) - numberValue(logged?.outputTokens)
+  );
+  const cacheReadTokens = Math.max(
+    0,
+    numberValue(row.cache_read_tokens) - numberValue(logged?.cacheReadTokens)
+  );
+  const cacheWriteTokens = Math.max(
+    0,
+    numberValue(row.cache_write_tokens) - numberValue(logged?.cacheWriteTokens)
+  );
+  const reasoningTokens = Math.max(
+    0,
+    numberValue(row.reasoning_tokens) - numberValue(logged?.reasoningTokens)
+  );
+  const totalTokens = inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens;
+  return {
+    inputTokens: inputTokens + cacheReadTokens + cacheWriteTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    cacheWrite5mTokens: cacheWriteTokens,
+    cacheWrite1hTokens: 0,
+    reasoningTokens,
+    totalTokens
+  };
+}
+async function readHermesUsageRows(dbPath) {
+  if (!existsSync(dbPath)) return [];
+  let DatabaseSync;
+  try {
+    ({ DatabaseSync } = await import("node:sqlite"));
+  } catch {
+    return [];
+  }
+  let database;
+  try {
+    database = new DatabaseSync(dbPath, { readOnly: true });
+    return database.prepare(
+      `SELECT session_id, model, billing_provider, task, api_call_count,
+                input_tokens, output_tokens, cache_read_tokens,
+                cache_write_tokens, reasoning_tokens, first_seen, last_seen
+           FROM session_model_usage
+          WHERE model IS NOT NULL AND model != ''`
+    ).all();
+  } catch {
+    return [];
+  } finally {
+    try {
+      database?.close();
+    } catch {
+    }
+  }
+}
+function hermesResidualTimestamp(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return null;
+  const parsed = new Date(number * 1e3);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+async function buildHermesUsageEvents({
+  hermesLogFiles = [],
+  hermesDatabaseFiles = []
+} = {}) {
+  const records = [];
+  for (const filePath of hermesLogFiles) {
+    records.push(...await parseHermesLogFile(filePath));
+  }
+  const loggedBySessionModel = /* @__PURE__ */ new Map();
+  const buckets = /* @__PURE__ */ new Map();
+  const seenLogRecords = /* @__PURE__ */ new Set();
+  for (const record of records) {
+    const recordKey = [
+      record.sessionId,
+      record.model,
+      record.startedAt,
+      record.inputTokens,
+      record.outputTokens,
+      record.cacheReadTokens,
+      record.cacheWriteTokens
+    ].join("\n");
+    if (seenLogRecords.has(recordKey)) continue;
+    seenLogRecords.add(recordKey);
+    const key = `${record.sessionId}
+${record.model}`;
+    const logged = loggedBySessionModel.get(key) || {
+      calls: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      reasoningTokens: 0,
+      totalTokens: 0
+    };
+    aggregateHermesUsage(logged, record);
+    loggedBySessionModel.set(key, logged);
+    addDailyUsage(
+      buckets,
+      {
+        source: "Hermes",
+        sessionId: record.sessionId,
+        provider: record.provider,
+        model: record.model
+      },
+      record.startedAt,
+      record
+    );
+  }
+  for (const dbPath of hermesDatabaseFiles) {
+    for (const row of await readHermesUsageRows(dbPath)) {
+      const model = String(row.model || "unknown");
+      const sessionId = String(row.session_id || "unknown");
+      const key = `${sessionId}
+${model}`;
+      const logged = loggedBySessionModel.get(key);
+      const isAuxiliary = String(row.task || "") !== "";
+      const usage = isAuxiliary ? hermesUsageResidual(row, null) : hermesUsageResidual(row, logged);
+      const timestamp2 = hermesResidualTimestamp(row.last_seen) || hermesResidualTimestamp(row.first_seen);
+      if (!timestamp2 || usage.totalTokens <= 0) continue;
+      addDailyUsage(
+        buckets,
+        {
+          source: "Hermes",
+          sessionId,
+          provider: inferProvider(model, row.billing_provider),
+          model
+        },
+        timestamp2,
+        usage
+      );
+    }
+  }
+  return finalizeDailyEvents(buckets);
+}
 function dateInShanghai(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
-  const parts = new Intl.DateTimeFormat("en", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).formatToParts(date);
+  const parts = SHANGHAI_DATE_FORMAT.formatToParts(date);
   const values = Object.fromEntries(
     parts.map((part) => [part.type, part.value])
   );
@@ -3571,8 +4632,8 @@ function usageDelta(current, previous) {
 function dailyEventKey({ source, sessionId, date, model, pricingTier }) {
   return [source, sessionId, date, model, pricingTier].join("\n");
 }
-function addDailyUsage(buckets, identity, timestamp, usage) {
-  const date = dateInShanghai(timestamp);
+function addDailyUsage(buckets, identity, timestamp2, usage) {
+  const date = dateInShanghai(timestamp2);
   if (!date || usage.totalTokens <= 0) return;
   const priced = estimateApiCost({
     provider: identity.provider,
@@ -3590,8 +4651,8 @@ function addDailyUsage(buckets, identity, timestamp, usage) {
     ...identity,
     date,
     pricingTier,
-    startedAt: timestamp,
-    endedAt: timestamp,
+    startedAt: timestamp2,
+    endedAt: timestamp2,
     inputTokens: 0,
     outputTokens: 0,
     cacheReadTokens: 0,
@@ -3604,8 +4665,8 @@ function addDailyUsage(buckets, identity, timestamp, usage) {
     hasPricedUsage: false,
     hasUnpricedUsage: false
   };
-  existing.startedAt = earliestIso(existing.startedAt, timestamp);
-  existing.endedAt = latestIso(existing.endedAt, timestamp);
+  existing.startedAt = earliestIso(existing.startedAt, timestamp2);
+  existing.endedAt = latestIso(existing.endedAt, timestamp2);
   for (const field of [
     "inputTokens",
     "outputTokens",
@@ -3629,7 +4690,7 @@ function addDailyUsage(buckets, identity, timestamp, usage) {
 function finalizeDailyEvents(buckets) {
   return Array.from(buckets.values()).map((bucket) => {
     const pricingCalculated = bucket.hasPricedUsage && !bucket.hasUnpricedUsage;
-    const eventHash = createHash("sha256").update(
+    const eventHash = createHash2("sha256").update(
       dailyEventKey({
         source: bucket.source,
         sessionId: bucket.sessionId,
@@ -3666,7 +4727,7 @@ function finalizeDailyEvents(buckets) {
   );
 }
 async function readCodexUsagePoints(filePath) {
-  let sessionId = path.basename(filePath, ".jsonl");
+  let sessionId = path2.basename(filePath, ".jsonl");
   let model = "unknown";
   let modelProvider = "";
   let forkedFromId = null;
@@ -3798,7 +4859,7 @@ function epochMs(value) {
   return numeric < 1e12 ? numeric * 1e3 : numeric;
 }
 function codexTokenFingerprint(record) {
-  const fields = [
+  const fields2 = [
     "payload.info.model",
     "payload.model",
     "payload.info.total_token_usage.input_tokens",
@@ -3814,8 +4875,8 @@ function codexTokenFingerprint(record) {
     "payload.info.last_token_usage.reasoning_output_tokens",
     "payload.info.last_token_usage.total_tokens"
   ];
-  return createHash("sha256").update(
-    fields.map(
+  return createHash2("sha256").update(
+    fields2.map(
       (field) => Object.hasOwn(record, field) ? JSON.stringify(record[field]) : ""
     ).join("\n"),
     "utf8"
@@ -3908,7 +4969,7 @@ function codexReplayBoundary(rollout, sessionsById) {
   };
 }
 async function readClaudeUsagePoints(filePath) {
-  let sessionId = path.basename(filePath, ".jsonl");
+  let sessionId = path2.basename(filePath, ".jsonl");
   const points = [];
   await readProjectedJsonLines(filePath, CLAUDE_PROJECTION_PATHS, (record) => {
     if (typeof record.sessionId === "string") {
@@ -3955,7 +5016,9 @@ async function readClaudeUsagePoints(filePath) {
 }
 async function buildDailyUsageEvents({
   codexFiles = [],
-  claudeFiles = []
+  claudeFiles = [],
+  hermesLogFiles = [],
+  hermesDatabaseFiles = []
 } = {}) {
   const buckets = /* @__PURE__ */ new Map();
   const codexCandidates = /* @__PURE__ */ new Map();
@@ -4031,7 +5094,14 @@ ${point.messageId}`;
       point.usage
     );
   }
-  return finalizeDailyEvents(buckets);
+  const events = finalizeDailyEvents(buckets);
+  const hermesEvents = await buildHermesUsageEvents({
+    hermesLogFiles,
+    hermesDatabaseFiles
+  });
+  return [...events, ...hermesEvents].sort(
+    (left, right) => left.startedAt.localeCompare(right.startedAt) || left.eventId.localeCompare(right.eventId)
+  );
 }
 async function listFiles(root, suffix) {
   if (!existsSync(root)) return [];
@@ -4041,12 +5111,12 @@ async function listFiles(root, suffix) {
     const current = pending.pop();
     let entries = [];
     try {
-      entries = await readdir(current, { withFileTypes: true });
+      entries = await readdir2(current, { withFileTypes: true });
     } catch {
       continue;
     }
     for (const entry of entries) {
-      const fullPath = path.join(current, entry.name);
+      const fullPath = path2.join(current, entry.name);
       if (entry.isDirectory()) {
         pending.push(fullPath);
       } else if (entry.isFile() && entry.name.endsWith(suffix)) {
@@ -4056,6 +5126,45 @@ async function listFiles(root, suffix) {
   }
   return result;
 }
+async function listFilesMatching(root, predicate) {
+  if (!existsSync(root)) return [];
+  const result = [];
+  const pending = [root];
+  while (pending.length > 0) {
+    const current = pending.pop();
+    let entries = [];
+    try {
+      entries = await readdir2(current, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const fullPath = path2.join(current, entry.name);
+      if (entry.isDirectory()) {
+        pending.push(fullPath);
+      } else if (entry.isFile() && predicate(entry.name, fullPath)) {
+        result.push(fullPath);
+      }
+    }
+  }
+  return result;
+}
+async function listHermesLogFiles() {
+  const roots = [
+    path2.join(HOME_DIR, ".hermes", "logs"),
+    path2.join(HOME_DIR, ".hermes", "profiles")
+  ];
+  const files = [];
+  for (const root of roots) {
+    files.push(
+      ...await listFilesMatching(
+        root,
+        (name) => name === "agent.log" || /^agent\.log\.\d+$/.test(name)
+      )
+    );
+  }
+  return files;
+}
 async function readJson(filePath, fallback) {
   try {
     return JSON.parse(await readFile(filePath, "utf8"));
@@ -4064,7 +5173,7 @@ async function readJson(filePath, fallback) {
   }
 }
 async function writePrivateJson(filePath, value) {
-  await mkdir(path.dirname(filePath), { recursive: true });
+  await mkdir(path2.dirname(filePath), { recursive: true });
   await writeFile(filePath, `${JSON.stringify(value, null, 2)}
 `, {
     encoding: "utf8",
@@ -4074,17 +5183,102 @@ async function writePrivateJson(filePath, value) {
     await chmod(filePath, 384);
   }
 }
+async function replacePrivateJson(filePath, value) {
+  const temporary = `${filePath}.${randomUUID()}.tmp`;
+  try {
+    await writePrivateJson(temporary, value);
+    await rename(temporary, filePath);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+function isProcessRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code !== "ESRCH";
+  }
+}
+async function removeEmptyRunLock() {
+  try {
+    await rmdir(RUN_LOCK_DIR);
+    return true;
+  } catch (error) {
+    if (error.code === "ENOENT") return true;
+    if (error.code === "ENOTEMPTY" || error.code === "EEXIST") return false;
+    throw error;
+  }
+}
+async function clearAbandonedRunLock() {
+  const markers = await readdir2(RUN_LOCK_DIR).catch((error) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!markers) return true;
+  if (!markers.length && Date.now() - (await stat(RUN_LOCK_DIR).catch(() => ({ mtimeMs: 0 }))).mtimeMs < 5e3) {
+    return false;
+  }
+  for (const name of markers) {
+    const match = /^(\d+)-[a-f0-9-]{36}$/.exec(name);
+    if (!match || isProcessRunning(Number(match[1]))) return false;
+    await rm(path2.join(RUN_LOCK_DIR, name), { force: true });
+  }
+  return removeEmptyRunLock();
+}
+async function tryLockRun() {
+  try {
+    await mkdir(RUN_LOCK_DIR, { mode: 448 });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    if (!await clearAbandonedRunLock()) return null;
+    try {
+      await mkdir(RUN_LOCK_DIR, { mode: 448 });
+    } catch (retryError) {
+      if (retryError.code === "EEXIST") return null;
+      throw retryError;
+    }
+  }
+  const name = `${process.pid}-${randomUUID()}`;
+  const marker = path2.join(RUN_LOCK_DIR, name);
+  await writeFile(marker, "", { flag: "wx", mode: 384 });
+  const markers = await readdir2(RUN_LOCK_DIR);
+  if (markers.length === 1 && markers[0] === name) return marker;
+  await rm(marker, { force: true });
+  await removeEmptyRunLock();
+  return null;
+}
+async function withRunLock(task, { wait = false } = {}) {
+  await mkdir(DATA_DIR, { recursive: true });
+  const deadline = Date.now() + (wait ? 15e3 : 0);
+  let marker = await tryLockRun();
+  while (!marker && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    marker = await tryLockRun();
+  }
+  if (!marker) {
+    console.log("A collector sync is already running.");
+    if (wait) process.exitCode = 2;
+    return;
+  }
+  try {
+    await task();
+  } finally {
+    await rm(marker, { force: true });
+    await removeEmptyRunLock();
+  }
+}
 async function fileSignature(filePath) {
   const metadata = await stat(filePath);
   return `${metadata.size}:${Math.trunc(metadata.mtimeMs)}`;
 }
 function stateFileKey(sourceId, root, filePath) {
-  const relativePath = path.relative(root, filePath).split(path.sep).join("/");
-  const digest = createHash("sha256").update(relativePath, "utf8").digest("hex");
+  const relativePath = path2.relative(root, filePath).split(path2.sep).join("/");
+  const digest = createHash2("sha256").update(relativePath, "utf8").digest("hex");
   return `${sourceId}:${digest}`;
 }
 function sessionStateKey(event) {
-  return createHash("sha256").update(`${event.source}
+  return createHash2("sha256").update(`${event.source}
 ${event.eventId}`, "utf8").digest("hex");
 }
 function earliestIso(left, right) {
@@ -4132,29 +5326,51 @@ async function scanUsage({ ignoreState = false } = {}) {
   const changedSessionKeys = /* @__PURE__ */ new Set();
   let logFiles = 0;
   let parsedFiles = 0;
+  const hermesLogFiles = await listHermesLogFiles();
+  const hermesDatabaseFiles = [
+    path2.join(HOME_DIR, ".hermes", "state.db"),
+    ...await listFilesMatching(
+      path2.join(HOME_DIR, ".hermes", "profiles"),
+      (name) => name === "state.db"
+    )
+  ].filter(
+    (filePath, index, files) => existsSync(filePath) && files.indexOf(filePath) === index
+  );
   const sources = [
     {
       id: "codex",
       kind: "codex",
-      root: path.join(HOME_DIR, ".codex", "sessions"),
+      root: path2.join(HOME_DIR, ".codex", "sessions"),
       suffix: ".jsonl"
     },
     {
       id: "codex-archived",
       kind: "codex",
-      root: path.join(HOME_DIR, ".codex", "archived_sessions"),
+      root: path2.join(HOME_DIR, ".codex", "archived_sessions"),
       suffix: ".jsonl"
     },
     {
       id: "claude",
       kind: "claude",
-      root: path.join(HOME_DIR, ".claude", "projects"),
+      root: path2.join(HOME_DIR, ".claude", "projects"),
       suffix: ".jsonl"
+    },
+    {
+      id: "hermes-log",
+      kind: "hermes-log",
+      root: path2.join(HOME_DIR, ".hermes"),
+      files: hermesLogFiles
+    },
+    {
+      id: "hermes-db",
+      kind: "hermes-db",
+      root: path2.join(HOME_DIR, ".hermes"),
+      files: hermesDatabaseFiles
     }
   ];
   let filesChanged = mustRebuild;
   for (const source of sources) {
-    source.files = await listFiles(source.root, source.suffix);
+    source.files ||= await listFiles(source.root, source.suffix);
     logFiles += source.files.length;
     for (const filePath of source.files) {
       const signature = await fileSignature(filePath);
@@ -4182,7 +5398,9 @@ async function scanUsage({ ignoreState = false } = {}) {
   }
   const dailyEvents = await buildDailyUsageEvents({
     codexFiles: sources.filter((source) => source.kind === "codex").flatMap((source) => source.files),
-    claudeFiles: sources.filter((source) => source.kind === "claude").flatMap((source) => source.files)
+    claudeFiles: sources.filter((source) => source.kind === "claude").flatMap((source) => source.files),
+    hermesLogFiles,
+    hermesDatabaseFiles
   });
   parsedFiles = logFiles;
   const nextSessions = /* @__PURE__ */ new Map();
@@ -4240,14 +5458,57 @@ async function fetchJson(url, init, { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, at
   }
   throw lastError || new Error("\u7F51\u7EDC\u8BF7\u6C42\u5931\u8D25");
 }
+async function requestedAntigravityOptions(args, { repair = false } = {}) {
+  const selectedSource = optionValue(args, "--antigravity-t3-profile");
+  const scope = selectedSource === "default" ? "default" : void 0;
+  const t3Profile = scope ? "" : selectedSource;
+  const only = args.includes("--antigravity-only");
+  const disabled = args.includes("--no-antigravity");
+  const enabled = repair || Boolean(selectedSource) || only || args.includes("--antigravity");
+  if (disabled && (enabled || args.includes("--antigravity-since"))) {
+    throw new Error("Use --no-antigravity on its own to turn off Antigravity for this pairing.");
+  }
+  if (args.includes("--antigravity-t3-profile") && !scope) {
+    if (!/^[a-f0-9]{64}$/.test(t3Profile) || !(await listAntigravityT3Profiles(HOME_DIR)).includes(t3Profile)) {
+      throw new Error("Antigravity T3 instance not found. Use token-usage antigravity-profiles to list local instance IDs.");
+    }
+  }
+  const requestedStart = optionValue(args, "--antigravity-since");
+  const startTime = Date.parse(requestedStart);
+  if (args.includes("--antigravity-since") && (!enabled || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(requestedStart) || !Number.isFinite(startTime) || startTime > Date.now())) {
+    throw new Error("Enable Antigravity and provide a past ISO timestamp with a time zone, e.g. 2026-12-04T20:03:37+08:00.");
+  }
+  return { enabled, disabled, only, scope, t3Profile, since: requestedStart ? new Date(startTime).toISOString() : "" };
+}
+function isPaired(config) {
+  return typeof config?.deviceToken === "string" && Boolean(config.deviceToken) && typeof config.deviceId === "string" && Boolean(config.deviceId);
+}
+function resolveAntigravityOptions(requested, prior = {}) {
+  const enabled = !requested.disabled && (requested.enabled || prior.antigravity === true);
+  const only = requested.only || prior.antigravityOnly === true;
+  const scope = requested.scope || (requested.t3Profile ? void 0 : prior.antigravityScope);
+  const t3Profile = scope === "default" ? "" : requested.t3Profile || prior.antigravityT3Profile;
+  const since = requested.since || prior.antigravitySince;
+  return {
+    antigravity: enabled,
+    ...only ? { antigravityOnly: true } : {},
+    ...t3Profile ? { antigravityT3Profile: t3Profile } : {},
+    ...scope === "default" ? { antigravityScope: scope } : {},
+    ...since ? { antigravitySince: since } : {}
+  };
+}
 async function pair(args) {
   const code = optionValue(args, "--code", args[0] || "");
-  if (!code) throw new Error("\u7F3A\u5C11\u914D\u5BF9\u7801\uFF0C\u8BF7\u4F7F\u7528 --code ABCD-EFGH");
-  const existing = await readJson(CONFIG_PATH, {});
-  const deviceId = typeof existing.deviceId === "string" ? existing.deviceId : randomUUID();
+  if (!code || code.startsWith("--")) throw new Error("Pairing code required. Use --code ABCD-EFGH.");
+  const requested = await requestedAntigravityOptions(args);
+  const existing = await readJson(CONFIG_PATH, null);
+  const deviceId = typeof existing?.deviceId === "string" ? existing.deviceId : randomUUID();
   const data = await fetchJson(PAIR_URL, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...isPaired(existing) ? { Authorization: `Bearer ${existing.deviceToken}` } : {}
+    },
     body: JSON.stringify({
       pairCode: code,
       deviceId,
@@ -4256,14 +5517,57 @@ async function pair(args) {
       collectorVersion: VERSION
     })
   });
-  await writePrivateJson(CONFIG_PATH, {
+  if (typeof data?.deviceToken !== "string" || !data.deviceToken) {
+    throw new Error("Pairing response did not include a device token.");
+  }
+  const prior = data.sameAccount === true && isPaired(existing) ? existing : void 0;
+  if (!prior && requested.t3Profile) requested.only = true;
+  await replacePrivateJson(CONFIG_PATH, {
     deviceId,
     deviceToken: data.deviceToken,
-    pairedAt: (/* @__PURE__ */ new Date()).toISOString()
+    pairedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    ...resolveAntigravityOptions(requested, prior)
   });
   console.log(`\u914D\u5BF9\u6210\u529F\uFF1A${hostname()} (${platform()}-${arch()})`);
 }
-async function sendHeartbeat(config) {
+async function enableAntigravity(args) {
+  const existing = await readJson(CONFIG_PATH, null);
+  if (!isPaired(existing)) {
+    throw new Error("No existing device pairing found. Pair this device from the LexMet website first.");
+  }
+  const requested = await requestedAntigravityOptions(args, { repair: true });
+  if (args.includes("--check")) return;
+  const updated = { ...existing, ...resolveAntigravityOptions(requested, existing) };
+  if (requested.scope === "default") delete updated.antigravityT3Profile;
+  if (requested.t3Profile) delete updated.antigravityScope;
+  if (JSON.stringify(updated) !== JSON.stringify(existing)) {
+    const backup = `${CONFIG_PATH}.before-antigravity-repair`;
+    await replacePrivateJson(backup, existing);
+    await replacePrivateJson(CONFIG_PATH, updated);
+  }
+  console.log("Antigravity collection is enabled for the existing device pairing.");
+  printAntigravityScope(updated);
+}
+async function chooseRepairSource(args) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY || args.includes("--antigravity-t3-profile")) return args;
+  const config = await readJson(CONFIG_PATH, {});
+  if (config.antigravityT3Profile || config.antigravityScope === "default") return args;
+  const { hasDefault, profiles, required } = await antigravitySourceSelection(HOME_DIR);
+  if (!required) return args;
+  const choices = profiles.map((id, index) => ({ id, name: `T3 ${index + 1} (${id.slice(0, 8)}...)` }));
+  if (hasDefault) choices.unshift({ id: "default", name: "Desktop or CLI" });
+  console.log("Select which Antigravity account to collect on this device.");
+  choices.forEach(({ name }, index) => console.log(`  ${index + 1}. ${name}`));
+  const input = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = (await input.question("Enter a number or press Enter to skip: ")).trim();
+    const choice = /^\d+$/.test(answer) ? choices[Number(answer) - 1] : void 0;
+    return choice ? [...args, "--antigravity-t3-profile", choice.id] : args;
+  } finally {
+    input.close();
+  }
+}
+async function sendHeartbeat(config, { antigravityStatus: antigravityStatus2, antigravityScannedAt, antigravityQuota }) {
   return fetchJson(
     HEARTBEAT_URL,
     {
@@ -4272,7 +5576,12 @@ async function sendHeartbeat(config) {
         Authorization: `Bearer ${config.deviceToken}`,
         "Content-Type": "application/json"
       },
-      body: JSON.stringify({ collectorVersion: VERSION })
+      body: JSON.stringify({
+        collectorVersion: VERSION,
+        antigravityStatus: antigravityStatus2,
+        ...antigravityScannedAt ? { antigravityScannedAt } : {},
+        ...antigravityQuota ? { antigravityQuota } : {}
+      })
     },
     {
       timeoutMs: 1e4,
@@ -4282,7 +5591,7 @@ async function sendHeartbeat(config) {
 }
 async function reconcileEvents(config, events) {
   const serializedEvents = JSON.stringify(events);
-  const manifestHash = createHash("sha256").update(serializedEvents, "utf8").digest("hex");
+  const manifestHash = createHash2("sha256").update(serializedEvents, "utf8").digest("hex");
   const requestBody = JSON.stringify({
     manifest: {
       schemaVersion: 1,
@@ -4318,7 +5627,125 @@ async function reconcileEvents(config, events) {
   );
   return data;
 }
-async function runOnce() {
+function antigravityUploadEvent(event) {
+  const price = estimateApiCost(event);
+  return {
+    ...event,
+    pricingTier: price?.longContext ? "long_context" : "standard",
+    estimatedCostMicros: price?.estimatedCostMicros || 0,
+    currency: "USD",
+    pricingVersion: price?.pricingVersion || "not_calculated",
+    confidence: "local_structured",
+    collectorVersion: VERSION
+  };
+}
+function antigravityCoverageStart(now, configuredSince) {
+  const retainedSince = now.getTime() - ANTIGRAVITY_RETENTION_DAYS * 864e5;
+  const earlier = Date.parse(configuredSince);
+  return new Date(Number.isFinite(earlier) ? Math.max(retainedSince, earlier) : retainedSince).toISOString();
+}
+function antigravityStatus(state, now, scan, accepted = 0, coverageSince) {
+  const counts = Object.fromEntries(ANTIGRAVITY_STATUS_COUNTS.filter((key) => Number.isSafeInteger(scan?.[key]) && scan[key] >= 0).map((key) => [key, scan[key]]));
+  return {
+    state,
+    observedAt: now.toISOString(),
+    ...counts,
+    accepted,
+    ...coverageSince ? { coverageSince } : {}
+  };
+}
+function addTodayAntigravityUsage(status2, now, records) {
+  const todayDate = dateInShanghai(now.toISOString());
+  const today = records.filter(({ startedAt }) => dateInShanghai(startedAt) === todayDate);
+  const todayTokens = today.reduce((total, event) => total + event.totalTokens, 0);
+  if (Number.isSafeInteger(todayTokens)) {
+    Object.assign(status2, { todayDate, todayTokens, todayResponses: today.length });
+  }
+}
+function printAntigravityStatus(status2, { warn = false } = {}) {
+  const counts = ANTIGRAVITY_STATUS_COUNTS.filter((key) => Object.hasOwn(status2, key)).map((key) => `${key}=${status2[key]}`);
+  console.log(`Antigravity status: ${[status2.state, ...counts, `accepted=${status2.accepted}`].join(" ")}`);
+  if (warn && Object.hasOwn(ANTIGRAVITY_INCOMPLETE_MESSAGES, status2.state)) {
+    console.warn(ANTIGRAVITY_INCOMPLETE_MESSAGES[status2.state]);
+  }
+}
+async function syncAntigravity(config) {
+  const now = /* @__PURE__ */ new Date();
+  if (config.antigravity !== true) {
+    return { status: antigravityStatus("disabled", now), scannedAt: null, quotaInScope: false };
+  }
+  let scan;
+  try {
+    scan = await readAntigravityUsage({
+      homeDir: HOME_DIR,
+      now,
+      t3Profile: config.antigravityT3Profile,
+      scope: config.antigravityScope
+    });
+  } catch {
+    return { status: antigravityStatus("partial", now), scannedAt: null, quotaInScope: false };
+  }
+  const coverageSince = antigravityCoverageStart(now, config.antigravitySince);
+  let state = scan.state;
+  const profileResolved = state !== "profile_required";
+  const coverageMeasured = profileResolved && scan.supportedFiles > 0;
+  const quotaInScope = profileResolved && (Boolean(config.antigravityT3Profile) || scan.scope === "default");
+  const scopedRecords = profileResolved ? scan.events.filter(({ startedAt }) => startedAt >= coverageSince) : [];
+  let accepted = 0;
+  if (scopedRecords.length > 0 || state === "complete") {
+    const stored = asObject(await readJson(ANTIGRAVITY_STATE_PATH, {})) || {};
+    const samePairing = stored.deviceId === config.deviceId && stored.pairedAt === config.pairedAt;
+    const before = samePairing ? asObject(stored.events) || {} : {};
+    const observed = {};
+    const confirmed = { ...before };
+    const changes = [];
+    for (const record of scopedRecords) {
+      const event = antigravityUploadEvent(record);
+      const digest = createHash2("sha256").update(JSON.stringify(event)).digest("hex");
+      observed[event.eventId] = digest;
+      if (before[event.eventId] !== digest) changes.push(event);
+    }
+    try {
+      for (let index = 0; index < changes.length; index += ANTIGRAVITY_UPLOAD_BATCH_SIZE) {
+        const events = changes.slice(index, index + ANTIGRAVITY_UPLOAD_BATCH_SIZE);
+        const data = await fetchJson(ANTIGRAVITY_UPLOAD_URL, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${config.deviceToken}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ events })
+        }, { timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS, attempts: 1 });
+        const totalTokens = events.reduce((sum, event) => sum + event.totalTokens, 0);
+        if (data?.accepted !== events.length || Object.hasOwn(data, "uniqueResponses") && data.uniqueResponses !== events.length || Object.hasOwn(data, "totalTokens") && data.totalTokens !== totalTokens) {
+          throw new Error("Antigravity batch receipt does not match the submitted calls.");
+        }
+        accepted += data.accepted;
+        for (const event of events) confirmed[event.eventId] = observed[event.eventId];
+      }
+    } catch {
+      state = "upload_failed";
+    }
+    const next = state === "complete" ? observed : confirmed;
+    if (accepted || Object.keys(next).length !== Object.keys(before).length) {
+      try {
+        await replacePrivateJson(ANTIGRAVITY_STATE_PATH, {
+          deviceId: config.deviceId,
+          pairedAt: config.pairedAt,
+          events: next
+        });
+      } catch {
+        console.warn("Antigravity acknowledgment cache could not be saved. The next scheduled run will retry.");
+      }
+    }
+  }
+  const status2 = antigravityStatus(state, now, scan, accepted, coverageMeasured ? coverageSince : void 0);
+  if (state !== "upload_failed" && (state === "complete" || scopedRecords.length > 0)) {
+    addTodayAntigravityUsage(status2, now, scopedRecords);
+  }
+  return { status: status2, scannedAt: state === "complete" ? status2.observedAt : null, quotaInScope };
+}
+async function runPairedUsage(args) {
   const config = await readJson(CONFIG_PATH, null);
   if (!config?.deviceToken) {
     throw new Error("\u8BBE\u5907\u5C1A\u672A\u914D\u5BF9\uFF0C\u8BF7\u5148\u767B\u5F55\u8BCD\u5143\u7528\u91CF\u5B98\u7F51\u751F\u6210\u914D\u5BF9\u7801");
@@ -4326,9 +5753,13 @@ async function runOnce() {
   const startedAt = (/* @__PURE__ */ new Date()).toISOString();
   let heartbeatAt = null;
   let heartbeatError = null;
+  const antigravity = await syncAntigravity(config);
+  const { status: agyStatus, scannedAt: antigravityScannedAt, quotaInScope } = antigravity;
+  printAntigravityStatus(agyStatus, { warn: true });
+  const antigravityQuota = quotaInScope ? await readAntigravityQuota(HOME_DIR, config.antigravityT3Profile).catch(() => null) : null;
   try {
-    const heartbeat = await sendHeartbeat(config);
-    heartbeatAt = heartbeat.lastSeenAt || (/* @__PURE__ */ new Date()).toISOString();
+    const heartbeat = await sendHeartbeat(config, { antigravityStatus: agyStatus, antigravityScannedAt, antigravityQuota });
+    heartbeatAt = heartbeat?.lastSeenAt || (/* @__PURE__ */ new Date()).toISOString();
   } catch (error) {
     heartbeatError = String(error && error.message ? error.message : error).slice(
       0,
@@ -4336,37 +5767,50 @@ async function runOnce() {
     );
     console.warn(`\u8BBE\u5907\u5FC3\u8DF3\u6682\u65F6\u5931\u8D25\uFF0C\u7EE7\u7EED\u68C0\u67E5\u7528\u91CF\uFF1A${heartbeatError}`);
   }
-  const scan = await scanUsage();
+  let scan = null;
+  let usageError = null;
   let accepted = 0;
   let deleted = 0;
-  if (scan.needsReconcile) {
-    const result = await reconcileEvents(config, scan.events);
-    accepted = numberValue(result.accepted);
-    deleted = numberValue(result.deleted);
+  if (!config.antigravityOnly) {
+    try {
+      scan = await scanUsage();
+      if (scan.needsReconcile) {
+        const result = await reconcileEvents(config, scan.events);
+        accepted = numberValue(result.accepted);
+        deleted = numberValue(result.deleted);
+      }
+      await replacePrivateJson(STATE_PATH, {
+        files: scan.nextFiles,
+        sessions: scan.sessions,
+        stateVersion: STATE_VERSION,
+        pricingVersion: PRICING_VERSION,
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      });
+      console.log(scan.needsReconcile ? `\u5E38\u89C4\u7528\u91CF\u5DF2\u540C\u6B65\uFF0C\u6821\u6B63 ${accepted} \u6761\u65E5\u8BB0\u5F55` : "\u5E38\u89C4\u7528\u91CF\u6CA1\u6709\u65B0\u589E\u6216\u53D8\u5316\u7684\u4F1A\u8BDD");
+    } catch (error) {
+      usageError = String(error?.message || error).slice(0, 240);
+      console.warn(`\u5E38\u89C4\u7528\u91CF\u6682\u65F6\u65E0\u6CD5\u540C\u6B65\uFF0C\u4E0B\u6B21\u8FD0\u884C\u5C06\u91CD\u8BD5\uFF1A${usageError}`);
+    }
   }
-  await writePrivateJson(STATE_PATH, {
-    files: scan.nextFiles,
-    sessions: scan.sessions,
-    stateVersion: STATE_VERSION,
-    pricingVersion: PRICING_VERSION,
-    updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-  });
-  await writePrivateJson(STATUS_PATH, {
-    ok: true,
+  const agyComplete = agyStatus.state === "disabled" || agyStatus.state === "complete";
+  const ok = agyComplete && Boolean(heartbeatAt) && !usageError;
+  await replacePrivateJson(STATUS_PATH, {
+    ok,
     startedAt,
     completedAt: (/* @__PURE__ */ new Date()).toISOString(),
     heartbeatAt,
     heartbeatOk: Boolean(heartbeatAt),
     heartbeatError,
-    scannedChanges: scan.events.length,
+    usageError,
+    scannedChanges: scan?.events.length ?? 0,
     accepted,
-    deleted
+    deleted,
+    antigravity: { ...agyStatus, scannedAt: antigravityScannedAt }
   });
-  console.log(
-    !scan.needsReconcile ? "\u540C\u6B65\u5B8C\u6210\uFF1A\u6CA1\u6709\u53D1\u73B0\u65B0\u589E\u6216\u53D8\u5316\u7684\u4F1A\u8BDD" : `\u540C\u6B65\u5B8C\u6210\uFF1A\u5DF2\u6821\u6B63 ${accepted} \u6761\u65E5\u8BB0\u5F55`
-  );
+  if (usageError) process.exitCode = 1;
+  else if (args.includes("--verify-install") && !ok) process.exitCode = 2;
 }
-async function preview() {
+async function previewRegularUsage() {
   const scan = await scanUsage({ ignoreState: true });
   const totals = /* @__PURE__ */ new Map();
   let totalTokens = 0;
@@ -4407,18 +5851,167 @@ async function preview() {
   if (unpricedRecords > 0) {
     console.log(`\u672A\u5B9A\u4EF7\u65E5\u8BB0\u5F55\uFF1A${unpricedRecords}`);
   }
+}
+function printAntigravityScope(config) {
+  const enabled = config?.antigravity === true;
+  console.log(`Antigravity collection: ${enabled ? "enabled" : "disabled"}`);
+  if (config?.antigravityOnly) console.log("Other usage sources: disabled");
+  if (!enabled) return;
+  const source = config.antigravityT3Profile ? "selected T3 instance" : config.antigravityScope === "default" ? "local desktop/CLI" : "local desktop/CLI or a single unambiguous T3 instance";
+  console.log(`Antigravity source: ${source}`);
+  console.log(`Antigravity upload window: last ${ANTIGRAVITY_RETENTION_DAYS} days` + (config.antigravitySince ? `, at or after ${config.antigravitySince}` : ""));
+}
+async function preview(args) {
+  const config = await readJson(CONFIG_PATH, {});
+  const requested = await requestedAntigravityOptions(args);
+  if (!config.antigravityOnly && !requested.only && !requested.t3Profile && !requested.scope) {
+    await previewRegularUsage();
+  }
+  printAntigravityScope(config);
+  const options = resolveAntigravityOptions(requested, config);
+  if (options.antigravity) {
+    const now = /* @__PURE__ */ new Date();
+    const coverageSince = antigravityCoverageStart(now, options.antigravitySince);
+    const local = await readAntigravityUsage({
+      homeDir: HOME_DIR,
+      now,
+      t3Profile: options.antigravityT3Profile,
+      scope: options.antigravityScope
+    });
+    const events = local.events.filter(({ startedAt }) => startedAt >= coverageSince);
+    const tokens = events.reduce((sum, event) => sum + event.totalTokens, 0);
+    console.log(`Antigravity preview since ${coverageSince}: ${events.length} calls, ${tokens.toLocaleString("en-US")} tokens`);
+    printAntigravityStatus(antigravityStatus(local.state, now, local), { warn: true });
+  }
   console.log("\u672C\u6B21\u4EC5\u672C\u5730\u9884\u89C8\uFF0C\u6CA1\u6709\u4E0A\u4F20\u6570\u636E\u3002");
+}
+async function localNodeExecutables() {
+  const win = process.platform === "win32";
+  const nodeName = win ? "node.exe" : "node";
+  const fixed = win ? [
+    process.env.NVM_SYMLINK,
+    process.env.FNM_MULTISHELL_PATH,
+    process.env.ProgramFiles && path2.join(process.env.ProgramFiles, "nodejs"),
+    process.env["ProgramFiles(x86)"] && path2.join(process.env["ProgramFiles(x86)"], "nodejs"),
+    process.env.LOCALAPPDATA && path2.join(process.env.LOCALAPPDATA, "Programs", "nodejs")
+  ] : ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/opt/local/bin", path2.join(HOME_DIR, ".local", "bin")];
+  const versionManagers = win ? [[process.env.NVM_HOME, []]] : [
+    [path2.join(process.env.NVM_DIR || path2.join(HOME_DIR, ".nvm"), "versions", "node"), ["bin"]],
+    [path2.join(HOME_DIR, ".volta", "tools", "image", "node"), ["bin"]]
+  ];
+  for (const [root, suffix] of versionManagers) {
+    if (!root) continue;
+    const entries = await readdir2(root, { withFileTypes: true }).catch(() => []);
+    const installed = entries.filter((entry) => entry.isDirectory() && /^v?\d/.test(entry.name));
+    installed.sort((a, b) => b.name.localeCompare(a.name, "en", { numeric: true }));
+    fixed.push(...installed.map((entry) => path2.join(root, entry.name, ...suffix)));
+  }
+  const candidates = [
+    process.execPath,
+    ...(process.env.PATH || "").split(path2.delimiter).concat(fixed).filter((directory) => directory && path2.isAbsolute(directory)).map((directory) => path2.join(directory, nodeName))
+  ];
+  return [...new Set(candidates)].filter(existsSync);
+}
+function stableNodeExecutable(execPath = process.execPath, {
+  platformName = process.platform,
+  pathExists = existsSync,
+  resolveRealPath = realpathSync
+} = {}) {
+  if (platformName === "win32" || !execPath) return execPath;
+  let realExec;
+  try {
+    realExec = resolveRealPath(execPath);
+  } catch {
+    return execPath;
+  }
+  const match = /^(\/opt\/homebrew|\/usr\/local|\/home\/linuxbrew\/\.linuxbrew)\/Cellar\/(node(?:@[^/]+)?)\/[^/]+\/bin\/node$/.exec(
+    realExec
+  );
+  if (!match) return execPath;
+  const [, prefix, formula] = match;
+  const candidates = [
+    ...formula === "node" ? [path2.join(prefix, "bin", "node")] : [],
+    path2.join(prefix, "opt", formula, "bin", "node")
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (pathExists(candidate) && resolveRealPath(candidate) === realExec) {
+        return candidate;
+      }
+    } catch {
+    }
+  }
+  return execPath;
+}
+async function resolveInstallerRuntime(args) {
+  const config = await readJson(CONFIG_PATH, {});
+  if (!args.includes("--no-antigravity") && (config.antigravity === true || args.includes("--antigravity"))) {
+    for (const executable of await localNodeExecutables()) {
+      const probe = spawnSync2(executable, [process.argv[1], "probe-native-sqlite"], {
+        encoding: "utf8",
+        timeout: 5e3,
+        windowsHide: true
+      });
+      const resolved = probe.stdout?.trim();
+      if (probe.status === 0 && resolved && path2.isAbsolute(resolved)) {
+        console.log(resolved);
+        return;
+      }
+    }
+  }
+  console.log(stableNodeExecutable());
+}
+async function probeNativeSqlite() {
+  const runtime = await antigravitySqliteRuntime({ nativeOnly: true });
+  if (runtime.mode === "node:sqlite") console.log(stableNodeExecutable());
+  else process.exitCode = 1;
 }
 function xmlEscape(value) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 function systemdQuote(value) {
-  return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+  return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%")}"`;
+}
+function shellQuote(value) {
+  return `'${value.replaceAll("'", `'"'"'`)}'`;
+}
+function windowsBatchValue(value) {
+  return value.replaceAll("%", "%%");
+}
+async function installManagementCommand() {
+  const collectorPath = path2.resolve(process.argv[1]);
+  if (process.platform === "win32") {
+    const directory = path2.join(DATA_DIR, "app");
+    await mkdir(directory, { recursive: true });
+    const command2 = path2.join(directory, "token-usage.cmd");
+    const relative = path2.relative(directory, collectorPath);
+    const target = (path2.isAbsolute(relative) ? "" : "%~dp0") + windowsBatchValue(relative);
+    const shim = [
+      "@echo off",
+      "setlocal DisableDelayedExpansion",
+      "chcp 65001 >nul",
+      'set /p "_TOKEN_USAGE_NODE="<"%~dp0node-path"',
+      `"%_TOKEN_USAGE_NODE%" "${target}" %*`,
+      "exit /b %errorlevel%",
+      ""
+    ].join("\r\n");
+    await writeFile(path2.join(directory, "node-path"), `${process.execPath}\r
+`, "utf8");
+    await writeFile(command2, shim, "utf8");
+    return command2;
+  }
+  const command = path2.join(HOME_DIR, ".local", "bin", "token-usage");
+  await mkdir(path2.dirname(command), { recursive: true });
+  await writeFile(command, `#!/bin/sh
+exec ${shellQuote(stableNodeExecutable())} ${shellQuote(collectorPath)} "$@"
+`, { mode: 493 });
+  await chmod(command, 493);
+  return command;
 }
 function servicePaths() {
   if (process.platform === "darwin") {
     return {
-      definition: path.join(
+      definition: path2.join(
         HOME_DIR,
         "Library",
         "LaunchAgents",
@@ -4428,24 +6021,34 @@ function servicePaths() {
     };
   }
   if (process.platform === "linux") {
-    const unitDir = path.join(HOME_DIR, ".config", "systemd", "user");
+    const unitDir = path2.join(HOME_DIR, ".config", "systemd", "user");
     return {
-      definition: path.join(unitDir, "token-usage.service"),
-      timer: path.join(unitDir, "token-usage.timer"),
+      definition: path2.join(unitDir, "token-usage.service"),
+      timer: path2.join(unitDir, "token-usage.timer"),
       label: "token-usage.timer"
     };
   }
   return {
-    definition: path.join(DATA_DIR, "run.cmd"),
+    definition: path2.join(DATA_DIR, "run.cmd"),
     label: "TokenUsageCollector"
   };
 }
 async function installService() {
-  const collectorPath = path.resolve(process.argv[1]);
-  const nodePath = process.execPath;
+  const collectorPath = path2.resolve(process.argv[1]);
+  const nodePath = stableNodeExecutable();
   const paths = servicePaths();
-  await mkdir(path.dirname(paths.definition), { recursive: true });
+  const config = await readJson(CONFIG_PATH, {});
+  const sqlite = config.antigravity === true ? await antigravitySqliteRuntime() : null;
+  const sqlitePath = sqlite?.mode === "sqlite3" ? sqlite.executable : null;
+  const serviceEnvironment = Object.entries({
+    ...sqlitePath ? { TOKEN_USAGE_SQLITE_PATH: sqlitePath } : {},
+    ...process.env.TOKEN_USAGE_HOME ? { TOKEN_USAGE_HOME: HOME_DIR } : {},
+    ...process.env.TOKEN_USAGE_DATA_DIR ? { TOKEN_USAGE_DATA_DIR: DATA_DIR } : {}
+  });
+  await mkdir(path2.dirname(paths.definition), { recursive: true });
   if (process.platform === "darwin") {
+    const environment = serviceEnvironment.length ? `<key>EnvironmentVariables</key>
+  <dict>${serviceEnvironment.map(([name, value]) => `<key>${name}</key><string>${xmlEscape(value)}</string>`).join("")}</dict>` : "";
     const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -4458,6 +6061,7 @@ async function installService() {
     <string>run</string>
     <string>--once</string>
   </array>
+  ${environment}
   <key>RunAtLoad</key><true/>
   <key>StartInterval</key><integer>1800</integer>
   <key>StandardOutPath</key><string>${xmlEscape(LOG_PATH)}</string>
@@ -4466,19 +6070,21 @@ async function installService() {
 </plist>
 `;
     await writeFile(paths.definition, plist, "utf8");
-    spawnSync("launchctl", ["bootout", `gui/${process.getuid()}`, paths.definition]);
+    spawnSync2("launchctl", ["bootout", `gui/${process.getuid()}`, paths.definition]);
     execFileSync("launchctl", [
       "bootstrap",
       `gui/${process.getuid()}`,
       paths.definition
     ]);
   } else if (process.platform === "linux") {
+    const environment = serviceEnvironment.map(([name, value]) => `Environment=${systemdQuote(`${name}=${value}`)}
+`).join("");
     const service = `[Unit]
 Description=Token Usage Collector
 
 [Service]
 Type=oneshot
-ExecStart=${systemdQuote(nodePath)} ${systemdQuote(collectorPath)} run --once
+${environment}ExecStart=${systemdQuote(nodePath)} ${systemdQuote(collectorPath)} run --once
 `;
     const timer = `[Unit]
 Description=Run Token Usage Collector every 30 minutes
@@ -4494,18 +6100,20 @@ WantedBy=timers.target
     await writeFile(paths.definition, service, "utf8");
     await writeFile(paths.timer, timer, "utf8");
     execFileSync("systemctl", ["--user", "daemon-reload"]);
-    execFileSync("systemctl", [
-      "--user",
-      "enable",
-      "--now",
-      "token-usage.timer"
-    ]);
+    execFileSync("systemctl", ["--user", "enable", "token-usage.timer"]);
+    execFileSync("systemctl", ["--user", "restart", "token-usage.timer"]);
   } else if (process.platform === "win32") {
-    const wrapper = `@echo off\r
-"${nodePath}" "${collectorPath}" run --once >> "${LOG_PATH}" 2>&1\r
-`;
+    const wrapper = [
+      "@echo off",
+      "setlocal DisableDelayedExpansion",
+      "chcp 65001 >nul",
+      ...serviceEnvironment.map(([name, value]) => `set "${name}=${windowsBatchValue(value)}"`),
+      `"${windowsBatchValue(nodePath)}" "${windowsBatchValue(collectorPath)}" run --once >> "${windowsBatchValue(LOG_PATH)}" 2>&1`,
+      "exit /b %errorlevel%",
+      ""
+    ].join("\r\n");
     await writeFile(paths.definition, wrapper, "utf8");
-    const taskCommand = `cmd.exe /d /c ""${paths.definition}""`;
+    const taskCommand = process.env.LOCALAPPDATA && !process.env.TOKEN_USAGE_DATA_DIR ? 'cmd.exe /d /v:on /c ""!LOCALAPPDATA!\\TokenUsage\\run.cmd""' : `cmd.exe /d /v:off /c ""${paths.definition}""`;
     execFileSync("schtasks", [
       "/Create",
       "/F",
@@ -4521,19 +6129,38 @@ WantedBy=timers.target
   } else {
     throw new Error(`\u6682\u4E0D\u652F\u6301 ${process.platform}`);
   }
-  console.log("\u540E\u53F0\u4EFB\u52A1\u5DF2\u5B89\u88C5\uFF1A\u6BCF 30 \u5206\u949F\u81EA\u52A8\u540C\u6B65\u4E00\u6B21");
+  if (!serviceStatus()) throw new Error("Collector background task could not be verified.");
+  console.log("Background task installed. The collector runs every 30 minutes.");
+}
+async function finishInstall(repairArgs) {
+  if (repairArgs) await enableAntigravity(repairArgs);
+  const command = await installManagementCommand();
+  try {
+    await withRunLock(() => runPairedUsage(["--verify-install"]), { wait: true });
+  } catch (error) {
+    console.error(`Immediate sync failed: ${error.message}`);
+    process.exitCode = 1;
+  }
+  try {
+    await installService();
+  } catch (error) {
+    console.error(`Background task setup failed: ${error.message}`);
+    process.exitCode = 1;
+  }
+  await status();
+  console.log(`Management command: ${process.platform === "win32" ? "& " : ""}"${command}" status`);
 }
 async function uninstallService() {
   const paths = servicePaths();
   if (process.platform === "darwin") {
-    spawnSync("launchctl", [
+    spawnSync2("launchctl", [
       "bootout",
       `gui/${process.getuid()}`,
       paths.definition
     ]);
     await rm(paths.definition, { force: true });
   } else if (process.platform === "linux") {
-    spawnSync("systemctl", [
+    spawnSync2("systemctl", [
       "--user",
       "disable",
       "--now",
@@ -4541,9 +6168,9 @@ async function uninstallService() {
     ]);
     await rm(paths.definition, { force: true });
     await rm(paths.timer, { force: true });
-    spawnSync("systemctl", ["--user", "daemon-reload"]);
+    spawnSync2("systemctl", ["--user", "daemon-reload"]);
   } else if (process.platform === "win32") {
-    spawnSync("schtasks", ["/Delete", "/F", "/TN", paths.label]);
+    spawnSync2("schtasks", ["/Delete", "/F", "/TN", paths.label]);
     await rm(paths.definition, { force: true });
   }
   console.log("\u540E\u53F0\u4EFB\u52A1\u5DF2\u5378\u8F7D\uFF0C\u672C\u5730\u7EDF\u8BA1\u6570\u636E\u548C\u8BBE\u5907\u914D\u5BF9\u4FE1\u606F\u4ECD\u4FDD\u7559");
@@ -4551,17 +6178,13 @@ async function uninstallService() {
 function serviceStatus() {
   const paths = servicePaths();
   if (process.platform === "darwin") {
-    return spawnSync("launchctl", ["print", `gui/${process.getuid()}/${paths.label}`]).status === 0;
+    return spawnSync2("launchctl", ["print", `gui/${process.getuid()}/${paths.label}`]).status === 0;
   }
   if (process.platform === "linux") {
-    return spawnSync("systemctl", [
-      "--user",
-      "is-enabled",
-      "token-usage.timer"
-    ]).status === 0;
+    return ["is-enabled", "is-active"].every((check) => spawnSync2("systemctl", ["--user", check, paths.label]).status === 0);
   }
   if (process.platform === "win32") {
-    return spawnSync("schtasks", ["/Query", "/TN", paths.label]).status === 0;
+    return spawnSync2("schtasks", ["/Query", "/TN", paths.label]).status === 0;
   }
   return false;
 }
@@ -4572,20 +6195,38 @@ async function status() {
   console.log(`\u8BBE\u5907\u914D\u5BF9\uFF1A${config?.deviceToken ? "\u5DF2\u914D\u5BF9" : "\u672A\u914D\u5BF9"}`);
   console.log(`\u540E\u53F0\u4EFB\u52A1\uFF1A${serviceStatus() ? "\u5DF2\u5B89\u88C5" : "\u672A\u5B89\u88C5"}`);
   console.log(`\u6700\u8FD1\u540C\u6B65\uFF1A${last?.completedAt || "\u5C1A\u672A\u540C\u6B65"}`);
+  printAntigravityScope(config);
+  if (config?.antigravity === true) {
+    if (last?.antigravity?.state) printAntigravityStatus(last.antigravity);
+    console.log(`${ANTIGRAVITY_SOURCE} \u6700\u8FD1\u5B8C\u6574\u626B\u63CF\uFF1A${last?.antigravity?.scannedAt || "\u5F53\u524D\u65E0\u53EF\u7528\u7ED3\u679C"}`);
+  }
   console.log(`\u6570\u636E\u76EE\u5F55\uFF1A${DATA_DIR}`);
 }
 async function doctor() {
-  const codexPath = path.join(HOME_DIR, ".codex", "sessions");
-  const claudePath = path.join(HOME_DIR, ".claude", "projects");
+  const codexPath = path2.join(HOME_DIR, ".codex", "sessions");
+  const claudePath = path2.join(HOME_DIR, ".claude", "projects");
+  const hermesPath = path2.join(HOME_DIR, ".hermes", "logs");
   console.log(`Node.js\uFF1A${process.version}`);
   console.log(`\u7CFB\u7EDF\uFF1A${platform()}-${arch()}`);
   console.log(`Codex \u65E5\u5FD7\uFF1A${existsSync(codexPath) ? "\u5DF2\u53D1\u73B0" : "\u672A\u53D1\u73B0"}`);
   console.log(`Claude Code \u65E5\u5FD7\uFF1A${existsSync(claudePath) ? "\u5DF2\u53D1\u73B0" : "\u672A\u53D1\u73B0"}`);
+  console.log(`Hermes \u65E5\u5FD7\uFF1A${existsSync(hermesPath) ? "\u5DF2\u53D1\u73B0" : "\u672A\u53D1\u73B0"}`);
+  const config = await readJson(CONFIG_PATH, {});
+  const inspection = await antigravityDoctor(HOME_DIR, config.antigravityT3Profile, { scope: config.antigravityScope });
+  if (config.antigravityT3Profile) {
+    console.log(`Antigravity \u5BF9\u8BDD\u76EE\u5F55\uFF1AT3 \u5B9E\u4F8B${inspection.roots.t3 ? "\u5DF2\u53D1\u73B0" : "\u672A\u53D1\u73B0"}`);
+  } else {
+    console.log(`Antigravity \u5BF9\u8BDD\u76EE\u5F55\uFF1A\u684C\u9762\u7AEF${inspection.roots.desktop ? "\u5DF2\u53D1\u73B0" : "\u672A\u53D1\u73B0"}\uFF0CCLI ${inspection.roots.cli ? "\u5DF2\u53D1\u73B0" : "\u672A\u53D1\u73B0"}`);
+  }
+  console.log(`Antigravity SQLite: ${inspection.sqlite || "unavailable"}`);
+  console.log(`Antigravity \u989D\u5EA6\u547D\u4EE4\uFF1A${inspection.agy ? "\u5DF2\u53D1\u73B0 agy\uFF08\u9700\u652F\u6301 usage --json \u5E76\u5DF2\u767B\u5F55\uFF09" : "\u672A\u53D1\u73B0 agy"}`);
+  printAntigravityStatus(antigravityStatus(inspection.state, /* @__PURE__ */ new Date(), inspection), { warn: true });
   await status();
 }
 function privacy() {
   console.log("\u8BCD\u5143\u7528\u91CF\u91C7\u96C6\u5668\u9690\u79C1\u8FB9\u754C");
   console.log("- \u4E0A\u4F20\uFF1AToken \u6570\u91CF\u3001\u5DE5\u5177\u3001\u6A21\u578B\u3001\u65F6\u95F4\u3001\u968F\u673A\u8BBE\u5907\u6807\u8BC6\u548C\u540C\u6B65\u72B6\u6001");
+  console.log("- \u542F\u7528 Antigravity \u540E\uFF0C\u4E0A\u4F20\u6700\u8FD1 31 \u5929\u7684\u8C03\u7528\u7528\u91CF\u3001\u54C8\u5E0C\u8C03\u7528\u6807\u8BC6\u548C\u53EF\u7528\u7684\u989D\u5EA6\u7A97\u53E3");
   console.log("- \u4E0D\u4E0A\u4F20\uFF1A\u63D0\u793A\u8BCD\u3001\u56DE\u590D\u3001\u4EE3\u7801\u3001\u6587\u4EF6\u6B63\u6587\u3001\u9879\u76EE\u540D\u548C\u672C\u673A\u6587\u4EF6\u8DEF\u5F84");
   console.log("- \u4E0D\u4E0A\u4F20\uFF1AAPI Key\u3001Cookie\u3001\u5BC6\u7801\u3001OAuth Token \u548C\u8D26\u53F7\u989D\u5EA6\u51ED\u8BC1");
   console.log(`- \u672C\u5730\u914D\u7F6E\uFF1A${DATA_DIR}`);
@@ -4594,9 +6235,12 @@ function help() {
   console.log(`\u8BCD\u5143\u7528\u91CF\u91C7\u96C6\u5668 ${VERSION}
 
 \u7528\u6CD5\uFF1A
-  token-usage pair --code ABCD-EFGH
+  token-usage pair --code ABCD-EFGH [--antigravity | --antigravity-only | --no-antigravity] [--antigravity-since <ISO\u65F6\u95F4>]
+  token-usage pair --code ABCD-EFGH --antigravity-t3-profile <\u5B9E\u4F8B\u76EE\u5F55\u540D|default> [--antigravity-since <ISO\u65F6\u95F4>]
+  token-usage repair-antigravity [--antigravity-t3-profile <\u5B9E\u4F8B\u76EE\u5F55\u540D|default>] [--antigravity-since <ISO\u65F6\u95F4>]
+  token-usage antigravity-profiles
   token-usage run --once
-  token-usage preview
+  token-usage preview [--antigravity | --antigravity-t3-profile <\u5B9E\u4F8B\u76EE\u5F55\u540D|default>]
   token-usage status
   token-usage doctor
   token-usage privacy
@@ -4607,11 +6251,18 @@ function help() {
 async function main() {
   const [command = "help", ...args] = process.argv.slice(2);
   if (command === "pair" || command === "connect") {
-    await pair(args);
+    await withRunLock(() => pair(args), { wait: true });
+  } else if (command === "repair-antigravity") {
+    await enableAntigravity([...args, "--check"]);
+    if (!args.includes("--check")) await finishInstall(await chooseRepairSource(args));
+  } else if (command === "antigravity-profiles") {
+    const profiles = await listAntigravityT3Profiles(HOME_DIR);
+    if (profiles.length) console.log(profiles.join("\n"));
+    else console.log("No local Antigravity T3 instances with readable usage files found.");
   } else if (command === "run" || command === "upload") {
-    await runOnce();
+    await withRunLock(() => runPairedUsage(args), { wait: args.includes("--verify-install") });
   } else if (command === "preview") {
-    await preview();
+    await preview(args);
   } else if (command === "status") {
     await status();
   } else if (command === "doctor") {
@@ -4624,31 +6275,24 @@ async function main() {
     if (args[0] === "install") await installService();
     else if (args[0] === "uninstall") await uninstallService();
     else await status();
+  } else if (command === "finish-install") {
+    await finishInstall();
+  } else if (command === "resolve-runtime") {
+    await resolveInstallerRuntime(args);
+  } else if (command === "probe-native-sqlite") {
+    await probeNativeSqlite();
   } else {
     help();
   }
 }
-var invokedPath = process.argv[1] ? pathToFileURL(path.resolve(process.argv[1])).href : "";
+var invokedPath = process.argv[1] ? pathToFileURL(path2.resolve(process.argv[1])).href : "";
 if (import.meta.url === invokedPath) {
   main().catch(async (error) => {
     const message = error instanceof Error ? error.message : String(error);
-    await mkdir(DATA_DIR, { recursive: true }).catch(() => {
-    });
-    await writeFile(
-      STATUS_PATH,
-      `${JSON.stringify(
-        {
-          ok: false,
-          failedAt: (/* @__PURE__ */ new Date()).toISOString(),
-          message
-        },
-        null,
-        2
-      )}
-`,
-      "utf8"
-    ).catch(() => {
-    });
+    if (process.argv[2] === "run" || process.argv[2] === "upload") {
+      await replacePrivateJson(STATUS_PATH, { ok: false, failedAt: (/* @__PURE__ */ new Date()).toISOString(), message }).catch(() => {
+      });
+    }
     console.error(`\u9519\u8BEF\uFF1A${message}`);
     process.exitCode = 1;
   });
@@ -4656,9 +6300,13 @@ if (import.meta.url === invokedPath) {
 export {
   PRICING_VERSION,
   buildDailyUsageEvents,
+  buildHermesUsageEvents,
   estimateApiCost,
   mergeUsageSnapshots,
   parseClaudeFile,
   parseCodexFile,
-  readProjectedJsonLines
+  parseHermesLogFile,
+  parseHermesLogLine,
+  readProjectedJsonLines,
+  stableNodeExecutable
 };

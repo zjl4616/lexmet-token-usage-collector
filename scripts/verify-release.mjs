@@ -5,6 +5,7 @@ const RELEASE_BASE = "https://www.lexmet.com/collector";
 const FILES = [
   "install.sh",
   "install.ps1",
+  "repair-antigravity.cmd",
   "token-usage-collector.mjs",
   "token-usage-collector.mjs.sha256",
 ];
@@ -68,16 +69,21 @@ const windowsInstaller = online.get("install.ps1");
 if (!windowsInstaller.every((byte) => byte < 128)) {
   throw new Error("Windows installer is not ASCII-only");
 }
+const windowsRepair = online.get("repair-antigravity.cmd");
+if (!windowsRepair.every((byte) => byte < 128)) {
+  throw new Error("Windows repair script is not ASCII-only");
+}
 
 console.log(
   JSON.stringify(
     {
-      collectorVersion: "0.3.8",
+      collectorVersion: "0.4.3",
       sourceBuildSha256: bundleDigest,
       onlineCollectorSha256: publishedDigest,
       installerSha256: {
         unix: sha256(online.get("install.sh")),
         windows: sha256(windowsInstaller),
+        windowsRepair: sha256(windowsRepair),
       },
       normalizedSourceBuildMatch: true,
       exactCommittedReleaseOnlineMatch: true,

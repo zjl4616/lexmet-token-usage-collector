@@ -5,22 +5,35 @@ import {
   mkdir,
   readFile,
   readdir,
+  rename,
   rm,
+  rmdir,
   stat,
   writeFile,
 } from "node:fs/promises";
-import { createReadStream, existsSync } from "node:fs";
+import { createReadStream, existsSync, realpathSync } from "node:fs";
 import { homedir, hostname, platform, arch } from "node:os";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { JSONParser, TokenType } from "@streamparser/json";
 import pricingCatalog from "./generated-pricing-catalog.mjs";
+import {
+  ANTIGRAVITY_RETENTION_DAYS,
+  ANTIGRAVITY_SOURCE,
+  antigravityDoctor,
+  antigravitySourceSelection,
+  antigravitySqliteRuntime,
+  listAntigravityT3Profiles,
+  readAntigravityQuota,
+  readAntigravityUsage,
+} from "./antigravity.mjs";
 
-const VERSION = "0.3.8";
+const VERSION = "0.4.3";
 export const PRICING_VERSION = pricingCatalog.catalogVersion;
-const STATE_VERSION = 6;
+const STATE_VERSION = 7;
 const PAIR_URL =
   "https://api.lexmet.com/api/token/v1/devices/pair";
 const HEARTBEAT_URL =
@@ -29,15 +42,34 @@ const UPLOAD_URL =
   "https://api.lexmet.com/api/token/v1/usage-events/batch";
 const RECONCILE_URL =
   "https://api.lexmet.com/api/token/v1/usage-events/reconcile";
+const ANTIGRAVITY_UPLOAD_URL =
+  "https://api.lexmet.com/api/token/v1/antigravity/events";
 const ALLOWED_NETWORK_URLS = new Set([
   PAIR_URL,
   HEARTBEAT_URL,
   UPLOAD_URL,
   RECONCILE_URL,
+  ANTIGRAVITY_UPLOAD_URL,
 ]);
 const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
 const UPLOAD_REQUEST_TIMEOUT_MS = 120_000;
 const UPLOAD_BATCH_SIZE = 10;
+const ANTIGRAVITY_UPLOAD_BATCH_SIZE = 100;
+const ANTIGRAVITY_STATUS_COUNTS = [
+  "files", "supportedFiles", "failedFiles", "unsupportedFiles",
+  "unsupportedSessions", "invalidRows", "unattributedCalls", "excludedCalls", "t3Candidates",
+];
+const ANTIGRAVITY_INCOMPLETE_MESSAGES = {
+  sqlite_unavailable: "SQLite unavailable. Use a Node.js version with node:sqlite or install a compatible sqlite3 and rerun repair.",
+  no_source: "No readable Antigravity usage source found. Run token-usage doctor and check where this account stores conversations.",
+  unsupported: "Existing Antigravity data uses a storage format this collector cannot read.",
+  partial: "Some Antigravity records could not be read. The next scheduled run will retry.",
+  profile_required: "Choose a T3 ID from token-usage antigravity-profiles or use default for desktop/CLI, then rerun repair with --antigravity-t3-profile (Windows: -AntigravityT3Profile).",
+  upload_failed: "Antigravity upload was not fully acknowledged. The next scheduled run will retry.",
+};
+const SHANGHAI_DATE_FORMAT = new Intl.DateTimeFormat("en", {
+  timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+});
 const MAX_JSONL_RECORD_BYTES = 8 * 1024 * 1024;
 const MAX_JSON_DEPTH = 64;
 const MAX_JSON_STRING_LENGTH = 1024 * 1024;
@@ -72,9 +104,11 @@ const CLAUDE_PROJECTION_PATHS = [
   "$.message.usage.cache_creation.ephemeral_5m_input_tokens",
   "$.message.usage.cache_creation.ephemeral_1h_input_tokens",
 ];
-const HOME_DIR = process.env.TOKEN_USAGE_HOME || homedir();
+const HERMES_API_CALL_PATTERN =
+  /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}) INFO \[([^\]]+)\] agent\.conversation_loop: API call #[^:]+: model=(\S+) provider=(\S+) in=(\d+) out=(\d+) total=(\d+)(?: latency=\S+s)?(?: cache=(\d+)\/\d+ \([^)]*\))?/;
+const HOME_DIR = path.resolve(process.env.TOKEN_USAGE_HOME || homedir());
 const DATA_DIR =
-  process.env.TOKEN_USAGE_DATA_DIR ||
+  process.env.TOKEN_USAGE_DATA_DIR ? path.resolve(process.env.TOKEN_USAGE_DATA_DIR) :
   (process.platform === "win32"
     ? path.join(
         process.env.LOCALAPPDATA || path.join(HOME_DIR, "AppData", "Local"),
@@ -83,8 +117,10 @@ const DATA_DIR =
     : path.join(HOME_DIR, ".token-usage"));
 const CONFIG_PATH = path.join(DATA_DIR, "config.json");
 const STATE_PATH = path.join(DATA_DIR, "state.json");
+const ANTIGRAVITY_STATE_PATH = path.join(DATA_DIR, "antigravity-state.json");
 const STATUS_PATH = path.join(DATA_DIR, "status.json");
 const LOG_PATH = path.join(DATA_DIR, "collector.log");
+const RUN_LOCK_DIR = path.join(DATA_DIR, ".sync-lock");
 
 function asObject(value) {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -635,15 +671,220 @@ export async function parseClaudeFile(filePath) {
   };
 }
 
+function hermesTimestamp(value) {
+  if (typeof value !== "string" || !value) return null;
+  const parsed = new Date(value.replace(" ", "T").replace(",", "."));
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+export function parseHermesLogLine(line) {
+  const match = HERMES_API_CALL_PATTERN.exec(String(line || ""));
+  if (!match) return null;
+  const startedAt = hermesTimestamp(match[1]);
+  if (!startedAt) return null;
+  const promptTokens = numberValue(match[5]);
+  const outputTokens = numberValue(match[6]);
+  const cacheReadTokens = Math.min(promptTokens, numberValue(match[8]));
+  if (promptTokens + outputTokens <= 0) return null;
+  return {
+    sessionId: match[2],
+    model: match[3],
+    provider: inferProvider(match[3], match[4]),
+    startedAt,
+    inputTokens: promptTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens: 0,
+    reasoningTokens: 0,
+    totalTokens: promptTokens + outputTokens,
+  };
+}
+
+export async function parseHermesLogFile(filePath) {
+  const records = [];
+  let content = "";
+  try {
+    content = await readFile(filePath, "utf8");
+  } catch {
+    return records;
+  }
+  for (const line of content.split(/\r?\n/)) {
+    const record = parseHermesLogLine(line);
+    if (record) records.push(record);
+  }
+  return records;
+}
+
+function aggregateHermesUsage(target, record) {
+  target.calls += 1;
+  target.inputTokens += Math.max(
+    0,
+    numberValue(record.inputTokens) -
+      numberValue(record.cacheReadTokens) -
+      numberValue(record.cacheWriteTokens),
+  );
+  target.outputTokens += numberValue(record.outputTokens);
+  target.cacheReadTokens += numberValue(record.cacheReadTokens);
+  target.cacheWriteTokens += numberValue(record.cacheWriteTokens);
+  target.reasoningTokens += numberValue(record.reasoningTokens);
+  target.totalTokens += numberValue(record.totalTokens);
+}
+
+function hermesUsageResidual(row, logged) {
+  const inputTokens = Math.max(
+    0,
+    numberValue(row.input_tokens) - numberValue(logged?.inputTokens),
+  );
+  const outputTokens = Math.max(
+    0,
+    numberValue(row.output_tokens) - numberValue(logged?.outputTokens),
+  );
+  const cacheReadTokens = Math.max(
+    0,
+    numberValue(row.cache_read_tokens) - numberValue(logged?.cacheReadTokens),
+  );
+  const cacheWriteTokens = Math.max(
+    0,
+    numberValue(row.cache_write_tokens) - numberValue(logged?.cacheWriteTokens),
+  );
+  const reasoningTokens = Math.max(
+    0,
+    numberValue(row.reasoning_tokens) - numberValue(logged?.reasoningTokens),
+  );
+  const totalTokens =
+    inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens;
+  return {
+    inputTokens: inputTokens + cacheReadTokens + cacheWriteTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    cacheWrite5mTokens: cacheWriteTokens,
+    cacheWrite1hTokens: 0,
+    reasoningTokens,
+    totalTokens,
+  };
+}
+
+async function readHermesUsageRows(dbPath) {
+  if (!existsSync(dbPath)) return [];
+  let DatabaseSync;
+  try {
+    ({ DatabaseSync } = await import("node:sqlite"));
+  } catch {
+    return [];
+  }
+  let database;
+  try {
+    database = new DatabaseSync(dbPath, { readOnly: true });
+    return database
+      .prepare(
+        `SELECT session_id, model, billing_provider, task, api_call_count,
+                input_tokens, output_tokens, cache_read_tokens,
+                cache_write_tokens, reasoning_tokens, first_seen, last_seen
+           FROM session_model_usage
+          WHERE model IS NOT NULL AND model != ''`,
+      )
+      .all();
+  } catch {
+    return [];
+  } finally {
+    try {
+      database?.close();
+    } catch {
+      // The database is a best-effort supplement to the log parser.
+    }
+  }
+}
+
+function hermesResidualTimestamp(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return null;
+  const parsed = new Date(number * 1000);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+export async function buildHermesUsageEvents({
+  hermesLogFiles = [],
+  hermesDatabaseFiles = [],
+} = {}) {
+  const records = [];
+  for (const filePath of hermesLogFiles) {
+    records.push(...(await parseHermesLogFile(filePath)));
+  }
+
+  const loggedBySessionModel = new Map();
+  const buckets = new Map();
+  const seenLogRecords = new Set();
+  for (const record of records) {
+    const recordKey = [
+      record.sessionId,
+      record.model,
+      record.startedAt,
+      record.inputTokens,
+      record.outputTokens,
+      record.cacheReadTokens,
+      record.cacheWriteTokens,
+    ].join("\n");
+    if (seenLogRecords.has(recordKey)) continue;
+    seenLogRecords.add(recordKey);
+    const key = `${record.sessionId}\n${record.model}`;
+    const logged = loggedBySessionModel.get(key) || {
+      calls: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      reasoningTokens: 0,
+      totalTokens: 0,
+    };
+    aggregateHermesUsage(logged, record);
+    loggedBySessionModel.set(key, logged);
+    addDailyUsage(
+      buckets,
+      {
+        source: "Hermes",
+        sessionId: record.sessionId,
+        provider: record.provider,
+        model: record.model,
+      },
+      record.startedAt,
+      record,
+    );
+  }
+
+  for (const dbPath of hermesDatabaseFiles) {
+    for (const row of await readHermesUsageRows(dbPath)) {
+      const model = String(row.model || "unknown");
+      const sessionId = String(row.session_id || "unknown");
+      const key = `${sessionId}\n${model}`;
+      const logged = loggedBySessionModel.get(key);
+      const isAuxiliary = String(row.task || "") !== "";
+      const usage = isAuxiliary
+        ? hermesUsageResidual(row, null)
+        : hermesUsageResidual(row, logged);
+      const timestamp = hermesResidualTimestamp(row.last_seen) ||
+        hermesResidualTimestamp(row.first_seen);
+      if (!timestamp || usage.totalTokens <= 0) continue;
+      addDailyUsage(
+        buckets,
+        {
+          source: "Hermes",
+          sessionId,
+          provider: inferProvider(model, row.billing_provider),
+          model,
+        },
+        timestamp,
+        usage,
+      );
+    }
+  }
+  return finalizeDailyEvents(buckets);
+}
+
 function dateInShanghai(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
-  const parts = new Intl.DateTimeFormat("en", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(date);
+  const parts = SHANGHAI_DATE_FORMAT.formatToParts(date);
   const values = Object.fromEntries(
     parts.map((part) => [part.type, part.value]),
   );
@@ -1188,6 +1429,8 @@ async function readClaudeUsagePoints(filePath) {
 export async function buildDailyUsageEvents({
   codexFiles = [],
   claudeFiles = [],
+  hermesLogFiles = [],
+  hermesDatabaseFiles = [],
 } = {}) {
   const buckets = new Map();
   const codexCandidates = new Map();
@@ -1285,7 +1528,16 @@ export async function buildDailyUsageEvents({
       point.usage,
     );
   }
-  return finalizeDailyEvents(buckets);
+  const events = finalizeDailyEvents(buckets);
+  const hermesEvents = await buildHermesUsageEvents({
+    hermesLogFiles,
+    hermesDatabaseFiles,
+  });
+  return [...events, ...hermesEvents].sort(
+    (left, right) =>
+      left.startedAt.localeCompare(right.startedAt) ||
+      left.eventId.localeCompare(right.eventId),
+  );
 }
 
 async function listFiles(root, suffix) {
@@ -1312,6 +1564,47 @@ async function listFiles(root, suffix) {
   return result;
 }
 
+async function listFilesMatching(root, predicate) {
+  if (!existsSync(root)) return [];
+  const result = [];
+  const pending = [root];
+  while (pending.length > 0) {
+    const current = pending.pop();
+    let entries = [];
+    try {
+      entries = await readdir(current, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        pending.push(fullPath);
+      } else if (entry.isFile() && predicate(entry.name, fullPath)) {
+        result.push(fullPath);
+      }
+    }
+  }
+  return result;
+}
+
+async function listHermesLogFiles() {
+  const roots = [
+    path.join(HOME_DIR, ".hermes", "logs"),
+    path.join(HOME_DIR, ".hermes", "profiles"),
+  ];
+  const files = [];
+  for (const root of roots) {
+    files.push(
+      ...(await listFilesMatching(
+        root,
+        (name) => name === "agent.log" || /^agent\.log\.\d+$/.test(name),
+      )),
+    );
+  }
+  return files;
+}
+
 async function readJson(filePath, fallback) {
   try {
     return JSON.parse(await readFile(filePath, "utf8"));
@@ -1328,6 +1621,98 @@ async function writePrivateJson(filePath, value) {
   });
   if (process.platform !== "win32") {
     await chmod(filePath, 0o600);
+  }
+}
+
+async function replacePrivateJson(filePath, value) {
+  const temporary = `${filePath}.${randomUUID()}.tmp`;
+  try {
+    await writePrivateJson(temporary, value);
+    await rename(temporary, filePath);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+function isProcessRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code !== "ESRCH";
+  }
+}
+
+async function removeEmptyRunLock() {
+  try {
+    await rmdir(RUN_LOCK_DIR);
+    return true;
+  } catch (error) {
+    if (error.code === "ENOENT") return true;
+    if (error.code === "ENOTEMPTY" || error.code === "EEXIST") return false;
+    throw error;
+  }
+}
+
+async function clearAbandonedRunLock() {
+  const markers = await readdir(RUN_LOCK_DIR).catch((error) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!markers) return true;
+  if (!markers.length && Date.now() - (await stat(RUN_LOCK_DIR).catch(() => ({ mtimeMs: 0 }))).mtimeMs < 5000) {
+    return false;
+  }
+  for (const name of markers) {
+    const match = /^(\d+)-[a-f0-9-]{36}$/.exec(name);
+    if (!match || isProcessRunning(Number(match[1]))) return false;
+    await rm(path.join(RUN_LOCK_DIR, name), { force: true });
+  }
+  return removeEmptyRunLock();
+}
+
+async function tryLockRun() {
+  try {
+    await mkdir(RUN_LOCK_DIR, { mode: 0o700 });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    if (!(await clearAbandonedRunLock())) return null;
+    try {
+      await mkdir(RUN_LOCK_DIR, { mode: 0o700 });
+    } catch (retryError) {
+      if (retryError.code === "EEXIST") return null;
+      throw retryError;
+    }
+  }
+  const name = `${process.pid}-${randomUUID()}`;
+  const marker = path.join(RUN_LOCK_DIR, name);
+  await writeFile(marker, "", { flag: "wx", mode: 0o600 });
+  // A new owner must be the sole marker before it changes sync state.
+  const markers = await readdir(RUN_LOCK_DIR);
+  if (markers.length === 1 && markers[0] === name) return marker;
+  await rm(marker, { force: true });
+  await removeEmptyRunLock();
+  return null;
+}
+
+async function withRunLock(task, { wait = false } = {}) {
+  await mkdir(DATA_DIR, { recursive: true });
+  const deadline = Date.now() + (wait ? 15_000 : 0);
+  let marker = await tryLockRun();
+  while (!marker && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    marker = await tryLockRun();
+  }
+  if (!marker) {
+    console.log("A collector sync is already running.");
+    if (wait) process.exitCode = 2;
+    return;
+  }
+  try {
+    await task();
+  } finally {
+    await rm(marker, { force: true });
+    await removeEmptyRunLock();
   }
 }
 
@@ -1420,6 +1805,16 @@ async function scanUsage({ ignoreState = false } = {}) {
   const changedSessionKeys = new Set();
   let logFiles = 0;
   let parsedFiles = 0;
+  const hermesLogFiles = await listHermesLogFiles();
+  const hermesDatabaseFiles = [
+    path.join(HOME_DIR, ".hermes", "state.db"),
+    ...(await listFilesMatching(
+      path.join(HOME_DIR, ".hermes", "profiles"),
+      (name) => name === "state.db",
+    )),
+  ].filter((filePath, index, files) =>
+    existsSync(filePath) && files.indexOf(filePath) === index,
+  );
   const sources = [
     {
       id: "codex",
@@ -1439,11 +1834,23 @@ async function scanUsage({ ignoreState = false } = {}) {
       root: path.join(HOME_DIR, ".claude", "projects"),
       suffix: ".jsonl",
     },
+    {
+      id: "hermes-log",
+      kind: "hermes-log",
+      root: path.join(HOME_DIR, ".hermes"),
+      files: hermesLogFiles,
+    },
+    {
+      id: "hermes-db",
+      kind: "hermes-db",
+      root: path.join(HOME_DIR, ".hermes"),
+      files: hermesDatabaseFiles,
+    },
   ];
 
   let filesChanged = mustRebuild;
   for (const source of sources) {
-    source.files = await listFiles(source.root, source.suffix);
+    source.files ||= await listFiles(source.root, source.suffix);
     logFiles += source.files.length;
     for (const filePath of source.files) {
       const signature = await fileSignature(filePath);
@@ -1480,6 +1887,8 @@ async function scanUsage({ ignoreState = false } = {}) {
     claudeFiles: sources
       .filter((source) => source.kind === "claude")
       .flatMap((source) => source.files),
+    hermesLogFiles,
+    hermesDatabaseFiles,
   });
   parsedFiles = logFiles;
   const nextSessions = new Map();
@@ -1547,15 +1956,65 @@ async function fetchJson(
   throw lastError || new Error("网络请求失败");
 }
 
+async function requestedAntigravityOptions(args, { repair = false } = {}) {
+  const selectedSource = optionValue(args, "--antigravity-t3-profile");
+  const scope = selectedSource === "default" ? "default" : undefined;
+  const t3Profile = scope ? "" : selectedSource;
+  const only = args.includes("--antigravity-only");
+  const disabled = args.includes("--no-antigravity");
+  const enabled = repair || Boolean(selectedSource) || only || args.includes("--antigravity");
+  if (disabled && (enabled || args.includes("--antigravity-since"))) {
+    throw new Error("Use --no-antigravity on its own to turn off Antigravity for this pairing.");
+  }
+  if (args.includes("--antigravity-t3-profile") && !scope) {
+    if (!/^[a-f0-9]{64}$/.test(t3Profile) ||
+        !(await listAntigravityT3Profiles(HOME_DIR)).includes(t3Profile)) {
+      throw new Error("Antigravity T3 instance not found. Use token-usage antigravity-profiles to list local instance IDs.");
+    }
+  }
+  const requestedStart = optionValue(args, "--antigravity-since");
+  const startTime = Date.parse(requestedStart);
+  if (args.includes("--antigravity-since") &&
+      (!enabled || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(requestedStart) ||
+        !Number.isFinite(startTime) || startTime > Date.now())) {
+    throw new Error("Enable Antigravity and provide a past ISO timestamp with a time zone, e.g. 2026-12-04T20:03:37+08:00.");
+  }
+  return { enabled, disabled, only, scope, t3Profile, since: requestedStart ? new Date(startTime).toISOString() : "" };
+}
+
+function isPaired(config) {
+  return typeof config?.deviceToken === "string" && Boolean(config.deviceToken) &&
+    typeof config.deviceId === "string" && Boolean(config.deviceId);
+}
+
+function resolveAntigravityOptions(requested, prior = {}) {
+  const enabled = !requested.disabled && (requested.enabled || prior.antigravity === true);
+  const only = requested.only || prior.antigravityOnly === true;
+  const scope = requested.scope || (requested.t3Profile ? undefined : prior.antigravityScope);
+  const t3Profile = scope === "default" ? "" : (requested.t3Profile || prior.antigravityT3Profile);
+  const since = requested.since || prior.antigravitySince;
+  return {
+    antigravity: enabled,
+    ...(only ? { antigravityOnly: true } : {}),
+    ...(t3Profile ? { antigravityT3Profile: t3Profile } : {}),
+    ...(scope === "default" ? { antigravityScope: scope } : {}),
+    ...(since ? { antigravitySince: since } : {}),
+  };
+}
+
 async function pair(args) {
   const code = optionValue(args, "--code", args[0] || "");
-  if (!code) throw new Error("缺少配对码，请使用 --code ABCD-EFGH");
-  const existing = await readJson(CONFIG_PATH, {});
+  if (!code || code.startsWith("--")) throw new Error("Pairing code required. Use --code ABCD-EFGH.");
+  const requested = await requestedAntigravityOptions(args);
+  const existing = await readJson(CONFIG_PATH, null);
   const deviceId =
-    typeof existing.deviceId === "string" ? existing.deviceId : randomUUID();
+    typeof existing?.deviceId === "string" ? existing.deviceId : randomUUID();
   const data = await fetchJson(PAIR_URL, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(isPaired(existing) ? { Authorization: `Bearer ${existing.deviceToken}` } : {}),
+    },
     body: JSON.stringify({
       pairCode: code,
       deviceId,
@@ -1564,12 +2023,58 @@ async function pair(args) {
       collectorVersion: VERSION,
     }),
   });
-  await writePrivateJson(CONFIG_PATH, {
+  if (typeof data?.deviceToken !== "string" || !data.deviceToken) {
+    throw new Error("Pairing response did not include a device token.");
+  }
+  const prior = data.sameAccount === true && isPaired(existing) ? existing : undefined;
+  // Explicit T3-only pairing is the established default for a new device binding.
+  if (!prior && requested.t3Profile) requested.only = true;
+  await replacePrivateJson(CONFIG_PATH, {
     deviceId,
     deviceToken: data.deviceToken,
     pairedAt: new Date().toISOString(),
+    ...resolveAntigravityOptions(requested, prior),
   });
   console.log(`配对成功：${hostname()} (${platform()}-${arch()})`);
+}
+
+async function enableAntigravity(args) {
+  const existing = await readJson(CONFIG_PATH, null);
+  if (!isPaired(existing)) {
+    throw new Error("No existing device pairing found. Pair this device from the LexMet website first.");
+  }
+  const requested = await requestedAntigravityOptions(args, { repair: true });
+  if (args.includes("--check")) return;
+  const updated = { ...existing, ...resolveAntigravityOptions(requested, existing) };
+  if (requested.scope === "default") delete updated.antigravityT3Profile;
+  if (requested.t3Profile) delete updated.antigravityScope;
+  if (JSON.stringify(updated) !== JSON.stringify(existing)) {
+    const backup = `${CONFIG_PATH}.before-antigravity-repair`;
+    await replacePrivateJson(backup, existing);
+    await replacePrivateJson(CONFIG_PATH, updated);
+  }
+  console.log("Antigravity collection is enabled for the existing device pairing.");
+  printAntigravityScope(updated);
+}
+
+async function chooseRepairSource(args) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY || args.includes("--antigravity-t3-profile")) return args;
+  const config = await readJson(CONFIG_PATH, {});
+  if (config.antigravityT3Profile || config.antigravityScope === "default") return args;
+  const { hasDefault, profiles, required } = await antigravitySourceSelection(HOME_DIR);
+  if (!required) return args;
+  const choices = profiles.map((id, index) => ({ id, name: `T3 ${index + 1} (${id.slice(0, 8)}...)` }));
+  if (hasDefault) choices.unshift({ id: "default", name: "Desktop or CLI" });
+  console.log("Select which Antigravity account to collect on this device.");
+  choices.forEach(({ name }, index) => console.log(`  ${index + 1}. ${name}`));
+  const input = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = (await input.question("Enter a number or press Enter to skip: ")).trim();
+    const choice = /^\d+$/.test(answer) ? choices[Number(answer) - 1] : undefined;
+    return choice ? [...args, "--antigravity-t3-profile", choice.id] : args;
+  } finally {
+    input.close();
+  }
 }
 
 async function uploadEvents(config, events) {
@@ -1603,7 +2108,7 @@ async function uploadEvents(config, events) {
   return accepted;
 }
 
-async function sendHeartbeat(config) {
+async function sendHeartbeat(config, { antigravityStatus, antigravityScannedAt, antigravityQuota }) {
   return fetchJson(
     HEARTBEAT_URL,
     {
@@ -1612,7 +2117,12 @@ async function sendHeartbeat(config) {
         Authorization: `Bearer ${config.deviceToken}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ collectorVersion: VERSION }),
+      body: JSON.stringify({
+        collectorVersion: VERSION,
+        antigravityStatus,
+        ...(antigravityScannedAt ? { antigravityScannedAt } : {}),
+        ...(antigravityQuota ? { antigravityQuota } : {}),
+      }),
     },
     {
       timeoutMs: 10_000,
@@ -1662,7 +2172,133 @@ async function reconcileEvents(config, events) {
   return data;
 }
 
-async function runOnce() {
+function antigravityUploadEvent(event) {
+  const price = estimateApiCost(event);
+  return {
+    ...event,
+    pricingTier: price?.longContext ? "long_context" : "standard",
+    estimatedCostMicros: price?.estimatedCostMicros || 0,
+    currency: "USD",
+    pricingVersion: price?.pricingVersion || "not_calculated",
+    confidence: "local_structured",
+    collectorVersion: VERSION,
+  };
+}
+
+function antigravityCoverageStart(now, configuredSince) {
+  const retainedSince = now.getTime() - ANTIGRAVITY_RETENTION_DAYS * 86_400_000;
+  const earlier = Date.parse(configuredSince);
+  return new Date(Number.isFinite(earlier) ? Math.max(retainedSince, earlier) : retainedSince).toISOString();
+}
+
+function antigravityStatus(state, now, scan, accepted = 0, coverageSince) {
+  const counts = Object.fromEntries(ANTIGRAVITY_STATUS_COUNTS
+    .filter((key) => Number.isSafeInteger(scan?.[key]) && scan[key] >= 0)
+    .map((key) => [key, scan[key]]));
+  return {
+    state,
+    observedAt: now.toISOString(),
+    ...counts,
+    accepted,
+    ...(coverageSince ? { coverageSince } : {}),
+  };
+}
+
+function addTodayAntigravityUsage(status, now, records) {
+  const todayDate = dateInShanghai(now.toISOString());
+  const today = records.filter(({ startedAt }) => dateInShanghai(startedAt) === todayDate);
+  const todayTokens = today.reduce((total, event) => total + event.totalTokens, 0);
+  if (Number.isSafeInteger(todayTokens)) {
+    Object.assign(status, { todayDate, todayTokens, todayResponses: today.length });
+  }
+}
+
+function printAntigravityStatus(status, { warn = false } = {}) {
+  const counts = ANTIGRAVITY_STATUS_COUNTS
+    .filter((key) => Object.hasOwn(status, key))
+    .map((key) => `${key}=${status[key]}`);
+  console.log(`Antigravity status: ${[status.state, ...counts, `accepted=${status.accepted}`].join(" ")}`);
+  if (warn && Object.hasOwn(ANTIGRAVITY_INCOMPLETE_MESSAGES, status.state)) {
+    console.warn(ANTIGRAVITY_INCOMPLETE_MESSAGES[status.state]);
+  }
+}
+
+async function syncAntigravity(config) {
+  const now = new Date();
+  if (config.antigravity !== true) {
+    return { status: antigravityStatus("disabled", now), scannedAt: null, quotaInScope: false };
+  }
+  let scan;
+  try {
+    scan = await readAntigravityUsage({
+      homeDir: HOME_DIR, now, t3Profile: config.antigravityT3Profile, scope: config.antigravityScope,
+    });
+  } catch {
+    return { status: antigravityStatus("partial", now), scannedAt: null, quotaInScope: false };
+  }
+  const coverageSince = antigravityCoverageStart(now, config.antigravitySince);
+  let state = scan.state;
+  const profileResolved = state !== "profile_required";
+  const coverageMeasured = profileResolved && scan.supportedFiles > 0;
+  const quotaInScope = profileResolved && (Boolean(config.antigravityT3Profile) || scan.scope === "default");
+  const scopedRecords = profileResolved ? scan.events.filter(({ startedAt }) => startedAt >= coverageSince) : [];
+  let accepted = 0;
+  if (scopedRecords.length > 0 || state === "complete") {
+    const stored = asObject(await readJson(ANTIGRAVITY_STATE_PATH, {})) || {};
+    const samePairing = stored.deviceId === config.deviceId && stored.pairedAt === config.pairedAt;
+    const before = samePairing ? asObject(stored.events) || {} : {};
+    const observed = {};
+    const confirmed = { ...before };
+    const changes = [];
+    for (const record of scopedRecords) {
+      const event = antigravityUploadEvent(record);
+      const digest = createHash("sha256").update(JSON.stringify(event)).digest("hex");
+      observed[event.eventId] = digest;
+      if (before[event.eventId] !== digest) changes.push(event);
+    }
+    try {
+      for (let index = 0; index < changes.length; index += ANTIGRAVITY_UPLOAD_BATCH_SIZE) {
+        const events = changes.slice(index, index + ANTIGRAVITY_UPLOAD_BATCH_SIZE);
+        const data = await fetchJson(ANTIGRAVITY_UPLOAD_URL, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${config.deviceToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ events }),
+        }, { timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS, attempts: 1 });
+        const totalTokens = events.reduce((sum, event) => sum + event.totalTokens, 0);
+        if (data?.accepted !== events.length ||
+            (Object.hasOwn(data, "uniqueResponses") && data.uniqueResponses !== events.length) ||
+            (Object.hasOwn(data, "totalTokens") && data.totalTokens !== totalTokens)) {
+          throw new Error("Antigravity batch receipt does not match the submitted calls.");
+        }
+        accepted += data.accepted;
+        for (const event of events) confirmed[event.eventId] = observed[event.eventId];
+      }
+    } catch {
+      state = "upload_failed";
+    }
+    // Preserve earlier receipts across a failed batch. Prune absent records only after full coverage.
+    const next = state === "complete" ? observed : confirmed;
+    if (accepted || Object.keys(next).length !== Object.keys(before).length) {
+      try {
+        await replacePrivateJson(ANTIGRAVITY_STATE_PATH, {
+          deviceId: config.deviceId, pairedAt: config.pairedAt, events: next,
+        });
+      } catch {
+        console.warn("Antigravity acknowledgment cache could not be saved. The next scheduled run will retry.");
+      }
+    }
+  }
+  const status = antigravityStatus(state, now, scan, accepted, coverageMeasured ? coverageSince : undefined);
+  if (state !== "upload_failed" && (state === "complete" || scopedRecords.length > 0)) {
+    addTodayAntigravityUsage(status, now, scopedRecords);
+  }
+  return { status, scannedAt: state === "complete" ? status.observedAt : null, quotaInScope };
+}
+
+async function runPairedUsage(args) {
   const config = await readJson(CONFIG_PATH, null);
   if (!config?.deviceToken) {
     throw new Error("设备尚未配对，请先登录词元用量官网生成配对码");
@@ -1670,9 +2306,15 @@ async function runOnce() {
   const startedAt = new Date().toISOString();
   let heartbeatAt = null;
   let heartbeatError = null;
+  const antigravity = await syncAntigravity(config);
+  const { status: agyStatus, scannedAt: antigravityScannedAt, quotaInScope } = antigravity;
+  printAntigravityStatus(agyStatus, { warn: true });
+  const antigravityQuota = quotaInScope
+    ? await readAntigravityQuota(HOME_DIR, config.antigravityT3Profile).catch(() => null)
+    : null;
   try {
-    const heartbeat = await sendHeartbeat(config);
-    heartbeatAt = heartbeat.lastSeenAt || new Date().toISOString();
+    const heartbeat = await sendHeartbeat(config, { antigravityStatus: agyStatus, antigravityScannedAt, antigravityQuota });
+    heartbeatAt = heartbeat?.lastSeenAt || new Date().toISOString();
   } catch (error) {
     heartbeatError = String(error && error.message ? error.message : error).slice(
       0,
@@ -1680,40 +2322,53 @@ async function runOnce() {
     );
     console.warn(`设备心跳暂时失败，继续检查用量：${heartbeatError}`);
   }
-  const scan = await scanUsage();
+  let scan = null;
+  let usageError = null;
   let accepted = 0;
   let deleted = 0;
-  if (scan.needsReconcile) {
-    const result = await reconcileEvents(config, scan.events);
-    accepted = numberValue(result.accepted);
-    deleted = numberValue(result.deleted);
+  if (!config.antigravityOnly) {
+    try {
+      scan = await scanUsage();
+      if (scan.needsReconcile) {
+        const result = await reconcileEvents(config, scan.events);
+        accepted = numberValue(result.accepted);
+        deleted = numberValue(result.deleted);
+      }
+      await replacePrivateJson(STATE_PATH, {
+        files: scan.nextFiles,
+        sessions: scan.sessions,
+        stateVersion: STATE_VERSION,
+        pricingVersion: PRICING_VERSION,
+        updatedAt: new Date().toISOString(),
+      });
+      console.log(scan.needsReconcile
+        ? `常规用量已同步，校正 ${accepted} 条日记录`
+        : "常规用量没有新增或变化的会话");
+    } catch (error) {
+      usageError = String(error?.message || error).slice(0, 240);
+      console.warn(`常规用量暂时无法同步，下次运行将重试：${usageError}`);
+    }
   }
-  await writePrivateJson(STATE_PATH, {
-    files: scan.nextFiles,
-    sessions: scan.sessions,
-    stateVersion: STATE_VERSION,
-    pricingVersion: PRICING_VERSION,
-    updatedAt: new Date().toISOString(),
-  });
-  await writePrivateJson(STATUS_PATH, {
-    ok: true,
+  const agyComplete = agyStatus.state === "disabled" || agyStatus.state === "complete";
+  const ok = agyComplete && Boolean(heartbeatAt) && !usageError;
+  await replacePrivateJson(STATUS_PATH, {
+    ok,
     startedAt,
     completedAt: new Date().toISOString(),
     heartbeatAt,
     heartbeatOk: Boolean(heartbeatAt),
     heartbeatError,
-    scannedChanges: scan.events.length,
+    usageError,
+    scannedChanges: scan?.events.length ?? 0,
     accepted,
     deleted,
+    antigravity: { ...agyStatus, scannedAt: antigravityScannedAt },
   });
-  console.log(
-    !scan.needsReconcile
-      ? "同步完成：没有发现新增或变化的会话"
-      : `同步完成：已校正 ${accepted} 条日记录`,
-  );
+  if (usageError) process.exitCode = 1;
+  else if (args.includes("--verify-install") && !ok) process.exitCode = 2;
 }
 
-async function preview() {
+async function previewRegularUsage() {
   const scan = await scanUsage({ ignoreState: true });
   const totals = new Map();
   let totalTokens = 0;
@@ -1757,7 +2412,136 @@ async function preview() {
   if (unpricedRecords > 0) {
     console.log(`未定价日记录：${unpricedRecords}`);
   }
+}
+
+function printAntigravityScope(config) {
+  const enabled = config?.antigravity === true;
+  console.log(`Antigravity collection: ${enabled ? "enabled" : "disabled"}`);
+  if (config?.antigravityOnly) console.log("Other usage sources: disabled");
+  if (!enabled) return;
+  const source = config.antigravityT3Profile ? "selected T3 instance" :
+    config.antigravityScope === "default" ? "local desktop/CLI" : "local desktop/CLI or a single unambiguous T3 instance";
+  console.log(`Antigravity source: ${source}`);
+  console.log(`Antigravity upload window: last ${ANTIGRAVITY_RETENTION_DAYS} days` +
+    (config.antigravitySince ? `, at or after ${config.antigravitySince}` : ""));
+}
+
+async function preview(args) {
+  const config = await readJson(CONFIG_PATH, {});
+  const requested = await requestedAntigravityOptions(args);
+  if (!config.antigravityOnly && !requested.only && !requested.t3Profile && !requested.scope) {
+    await previewRegularUsage();
+  }
+  printAntigravityScope(config);
+  const options = resolveAntigravityOptions(requested, config);
+  if (options.antigravity) {
+    const now = new Date();
+    const coverageSince = antigravityCoverageStart(now, options.antigravitySince);
+    const local = await readAntigravityUsage({
+      homeDir: HOME_DIR, now, t3Profile: options.antigravityT3Profile, scope: options.antigravityScope,
+    });
+    const events = local.events.filter(({ startedAt }) => startedAt >= coverageSince);
+    const tokens = events.reduce((sum, event) => sum + event.totalTokens, 0);
+    console.log(`Antigravity preview since ${coverageSince}: ${events.length} calls, ${tokens.toLocaleString("en-US")} tokens`);
+    printAntigravityStatus(antigravityStatus(local.state, now, local), { warn: true });
+  }
   console.log("本次仅本地预览，没有上传数据。");
+}
+
+async function localNodeExecutables() {
+  const win = process.platform === "win32";
+  const nodeName = win ? "node.exe" : "node";
+  const fixed = win
+    ? [
+        process.env.NVM_SYMLINK,
+        process.env.FNM_MULTISHELL_PATH,
+        process.env.ProgramFiles && path.join(process.env.ProgramFiles, "nodejs"),
+        process.env["ProgramFiles(x86)"] && path.join(process.env["ProgramFiles(x86)"], "nodejs"),
+        process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Programs", "nodejs"),
+      ]
+    : ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/opt/local/bin", path.join(HOME_DIR, ".local", "bin")];
+  const versionManagers = win
+    ? [[process.env.NVM_HOME, []]]
+    : [
+        [path.join(process.env.NVM_DIR || path.join(HOME_DIR, ".nvm"), "versions", "node"), ["bin"]],
+        [path.join(HOME_DIR, ".volta", "tools", "image", "node"), ["bin"]],
+      ];
+  for (const [root, suffix] of versionManagers) {
+    if (!root) continue;
+    const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
+    const installed = entries.filter((entry) => entry.isDirectory() && /^v?\d/.test(entry.name));
+    installed.sort((a, b) => b.name.localeCompare(a.name, "en", { numeric: true }));
+    fixed.push(...installed.map((entry) => path.join(root, entry.name, ...suffix)));
+  }
+  const candidates = [
+    process.execPath,
+    ...(process.env.PATH || "").split(path.delimiter)
+      .concat(fixed)
+      .filter((directory) => directory && path.isAbsolute(directory))
+      .map((directory) => path.join(directory, nodeName)),
+  ];
+  return [...new Set(candidates)].filter(existsSync);
+}
+
+export function stableNodeExecutable(
+  execPath = process.execPath,
+  {
+    platformName = process.platform,
+    pathExists = existsSync,
+    resolveRealPath = realpathSync,
+  } = {},
+) {
+  if (platformName === "win32" || !execPath) return execPath;
+  let realExec;
+  try {
+    realExec = resolveRealPath(execPath);
+  } catch {
+    return execPath;
+  }
+  const match =
+    /^(\/opt\/homebrew|\/usr\/local|\/home\/linuxbrew\/\.linuxbrew)\/Cellar\/(node(?:@[^/]+)?)\/[^/]+\/bin\/node$/.exec(
+      realExec,
+    );
+  if (!match) return execPath;
+  const [, prefix, formula] = match;
+  const candidates = [
+    ...(formula === "node" ? [path.join(prefix, "bin", "node")] : []),
+    path.join(prefix, "opt", formula, "bin", "node"),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (pathExists(candidate) && resolveRealPath(candidate) === realExec) {
+        return candidate;
+      }
+    } catch {
+      // Fall back to the next stable Homebrew link or the current executable path.
+    }
+  }
+  return execPath;
+}
+
+async function resolveInstallerRuntime(args) {
+  const config = await readJson(CONFIG_PATH, {});
+  if (!args.includes("--no-antigravity") && (config.antigravity === true || args.includes("--antigravity"))) {
+    for (const executable of await localNodeExecutables()) {
+      const probe = spawnSync(executable, [process.argv[1], "probe-native-sqlite"], {
+        encoding: "utf8", timeout: 5000, windowsHide: true,
+      });
+      const resolved = probe.stdout?.trim();
+      if (probe.status === 0 && resolved && path.isAbsolute(resolved)) {
+        console.log(resolved);
+        return;
+      }
+    }
+  }
+  // The configured Node can still use an installed sqlite3, or report sqlite_unavailable.
+  console.log(stableNodeExecutable());
+}
+
+async function probeNativeSqlite() {
+  const runtime = await antigravitySqliteRuntime({ nativeOnly: true });
+  if (runtime.mode === "node:sqlite") console.log(stableNodeExecutable());
+  else process.exitCode = 1;
 }
 
 function xmlEscape(value) {
@@ -1768,7 +2552,40 @@ function xmlEscape(value) {
 }
 
 function systemdQuote(value) {
-  return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+  return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%")}"`;
+}
+
+function shellQuote(value) {
+  return `'${value.replaceAll("'", "'\"'\"'")}'`;
+}
+
+function windowsBatchValue(value) {
+  return value.replaceAll("%", "%%");
+}
+
+async function installManagementCommand() {
+  const collectorPath = path.resolve(process.argv[1]);
+  if (process.platform === "win32") {
+    const directory = path.join(DATA_DIR, "app");
+    await mkdir(directory, { recursive: true });
+    const command = path.join(directory, "token-usage.cmd");
+    const relative = path.relative(directory, collectorPath);
+    const target = (path.isAbsolute(relative) ? "" : "%~dp0") + windowsBatchValue(relative);
+    const shim = [
+      "@echo off", "setlocal DisableDelayedExpansion", "chcp 65001 >nul",
+      'set /p "_TOKEN_USAGE_NODE="<"%~dp0node-path"',
+      `"%_TOKEN_USAGE_NODE%" "${target}" %*`,
+      "exit /b %errorlevel%", "",
+    ].join("\r\n");
+    await writeFile(path.join(directory, "node-path"), `${process.execPath}\r\n`, "utf8");
+    await writeFile(command, shim, "utf8");
+    return command;
+  }
+  const command = path.join(HOME_DIR, ".local", "bin", "token-usage");
+  await mkdir(path.dirname(command), { recursive: true });
+  await writeFile(command, `#!/bin/sh\nexec ${shellQuote(stableNodeExecutable())} ${shellQuote(collectorPath)} "$@"\n`, { mode: 0o755 });
+  await chmod(command, 0o755);
+  return command;
 }
 
 function servicePaths() {
@@ -1799,11 +2616,23 @@ function servicePaths() {
 
 async function installService() {
   const collectorPath = path.resolve(process.argv[1]);
-  const nodePath = process.execPath;
+  const nodePath = stableNodeExecutable();
   const paths = servicePaths();
+  const config = await readJson(CONFIG_PATH, {});
+  const sqlite = config.antigravity === true ? await antigravitySqliteRuntime() : null;
+  const sqlitePath = sqlite?.mode === "sqlite3" ? sqlite.executable : null;
+  const serviceEnvironment = Object.entries({
+    ...(sqlitePath ? { TOKEN_USAGE_SQLITE_PATH: sqlitePath } : {}),
+    ...(process.env.TOKEN_USAGE_HOME ? { TOKEN_USAGE_HOME: HOME_DIR } : {}),
+    ...(process.env.TOKEN_USAGE_DATA_DIR ? { TOKEN_USAGE_DATA_DIR: DATA_DIR } : {}),
+  });
   await mkdir(path.dirname(paths.definition), { recursive: true });
 
   if (process.platform === "darwin") {
+    const environment = serviceEnvironment.length
+      ? `<key>EnvironmentVariables</key>
+  <dict>${serviceEnvironment.map(([name, value]) => `<key>${name}</key><string>${xmlEscape(value)}</string>`).join("")}</dict>`
+      : "";
     const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -1816,6 +2645,7 @@ async function installService() {
     <string>run</string>
     <string>--once</string>
   </array>
+  ${environment}
   <key>RunAtLoad</key><true/>
   <key>StartInterval</key><integer>1800</integer>
   <key>StandardOutPath</key><string>${xmlEscape(LOG_PATH)}</string>
@@ -1831,12 +2661,14 @@ async function installService() {
       paths.definition,
     ]);
   } else if (process.platform === "linux") {
+    const environment = serviceEnvironment
+      .map(([name, value]) => `Environment=${systemdQuote(`${name}=${value}`)}\n`).join("");
     const service = `[Unit]
 Description=Token Usage Collector
 
 [Service]
 Type=oneshot
-ExecStart=${systemdQuote(nodePath)} ${systemdQuote(collectorPath)} run --once
+${environment}ExecStart=${systemdQuote(nodePath)} ${systemdQuote(collectorPath)} run --once
 `;
     const timer = `[Unit]
 Description=Run Token Usage Collector every 30 minutes
@@ -1852,16 +2684,20 @@ WantedBy=timers.target
     await writeFile(paths.definition, service, "utf8");
     await writeFile(paths.timer, timer, "utf8");
     execFileSync("systemctl", ["--user", "daemon-reload"]);
-    execFileSync("systemctl", [
-      "--user",
-      "enable",
-      "--now",
-      "token-usage.timer",
-    ]);
+    execFileSync("systemctl", ["--user", "enable", "token-usage.timer"]);
+    execFileSync("systemctl", ["--user", "restart", "token-usage.timer"]);
   } else if (process.platform === "win32") {
-    const wrapper = `@echo off\r\n"${nodePath}" "${collectorPath}" run --once >> "${LOG_PATH}" 2>&1\r\n`;
+    const wrapper = [
+      "@echo off", "setlocal DisableDelayedExpansion", "chcp 65001 >nul",
+      ...serviceEnvironment.map(([name, value]) => `set "${name}=${windowsBatchValue(value)}"`),
+      `"${windowsBatchValue(nodePath)}" "${windowsBatchValue(collectorPath)}" run --once >> "${windowsBatchValue(LOG_PATH)}" 2>&1`,
+      "exit /b %errorlevel%", "",
+    ].join("\r\n");
     await writeFile(paths.definition, wrapper, "utf8");
-    const taskCommand = `cmd.exe /d /c ""${paths.definition}""`;
+    // Delayed expansion keeps any literal percent signs in the default user path.
+    const taskCommand = process.env.LOCALAPPDATA && !process.env.TOKEN_USAGE_DATA_DIR
+      ? 'cmd.exe /d /v:on /c ""!LOCALAPPDATA!\\TokenUsage\\run.cmd""'
+      : `cmd.exe /d /v:off /c ""${paths.definition}""`;
     execFileSync("schtasks", [
       "/Create",
       "/F",
@@ -1877,7 +2713,27 @@ WantedBy=timers.target
   } else {
     throw new Error(`暂不支持 ${process.platform}`);
   }
-  console.log("后台任务已安装：每 30 分钟自动同步一次");
+  if (!serviceStatus()) throw new Error("Collector background task could not be verified.");
+  console.log("Background task installed. The collector runs every 30 minutes.");
+}
+
+async function finishInstall(repairArgs) {
+  if (repairArgs) await enableAntigravity(repairArgs);
+  const command = await installManagementCommand();
+  try {
+    await withRunLock(() => runPairedUsage(["--verify-install"]), { wait: true });
+  } catch (error) {
+    console.error(`Immediate sync failed: ${error.message}`);
+    process.exitCode = 1;
+  }
+  try {
+    await installService();
+  } catch (error) {
+    console.error(`Background task setup failed: ${error.message}`);
+    process.exitCode = 1;
+  }
+  await status();
+  console.log(`Management command: ${process.platform === "win32" ? "& " : ""}"${command}" status`);
 }
 
 async function uninstallService() {
@@ -1913,13 +2769,8 @@ function serviceStatus() {
       .status === 0;
   }
   if (process.platform === "linux") {
-    return (
-      spawnSync("systemctl", [
-        "--user",
-        "is-enabled",
-        "token-usage.timer",
-      ]).status === 0
-    );
+    return ["is-enabled", "is-active"].every((check) =>
+      spawnSync("systemctl", ["--user", check, paths.label]).status === 0);
   }
   if (process.platform === "win32") {
     return (
@@ -1936,22 +2787,40 @@ async function status() {
   console.log(`设备配对：${config?.deviceToken ? "已配对" : "未配对"}`);
   console.log(`后台任务：${serviceStatus() ? "已安装" : "未安装"}`);
   console.log(`最近同步：${last?.completedAt || "尚未同步"}`);
+  printAntigravityScope(config);
+  if (config?.antigravity === true) {
+    if (last?.antigravity?.state) printAntigravityStatus(last.antigravity);
+    console.log(`${ANTIGRAVITY_SOURCE} 最近完整扫描：${last?.antigravity?.scannedAt || "当前无可用结果"}`);
+  }
   console.log(`数据目录：${DATA_DIR}`);
 }
 
 async function doctor() {
   const codexPath = path.join(HOME_DIR, ".codex", "sessions");
   const claudePath = path.join(HOME_DIR, ".claude", "projects");
+  const hermesPath = path.join(HOME_DIR, ".hermes", "logs");
   console.log(`Node.js：${process.version}`);
   console.log(`系统：${platform()}-${arch()}`);
   console.log(`Codex 日志：${existsSync(codexPath) ? "已发现" : "未发现"}`);
   console.log(`Claude Code 日志：${existsSync(claudePath) ? "已发现" : "未发现"}`);
+  console.log(`Hermes 日志：${existsSync(hermesPath) ? "已发现" : "未发现"}`);
+  const config = await readJson(CONFIG_PATH, {});
+  const inspection = await antigravityDoctor(HOME_DIR, config.antigravityT3Profile, { scope: config.antigravityScope });
+  if (config.antigravityT3Profile) {
+    console.log(`Antigravity 对话目录：T3 实例${inspection.roots.t3 ? "已发现" : "未发现"}`);
+  } else {
+    console.log(`Antigravity 对话目录：桌面端${inspection.roots.desktop ? "已发现" : "未发现"}，CLI ${inspection.roots.cli ? "已发现" : "未发现"}`);
+  }
+  console.log(`Antigravity SQLite: ${inspection.sqlite || "unavailable"}`);
+  console.log(`Antigravity 额度命令：${inspection.agy ? "已发现 agy（需支持 usage --json 并已登录）" : "未发现 agy"}`);
+  printAntigravityStatus(antigravityStatus(inspection.state, new Date(), inspection), { warn: true });
   await status();
 }
 
 function privacy() {
   console.log("词元用量采集器隐私边界");
   console.log("- 上传：Token 数量、工具、模型、时间、随机设备标识和同步状态");
+  console.log("- 启用 Antigravity 后，上传最近 31 天的调用用量、哈希调用标识和可用的额度窗口");
   console.log("- 不上传：提示词、回复、代码、文件正文、项目名和本机文件路径");
   console.log("- 不上传：API Key、Cookie、密码、OAuth Token 和账号额度凭证");
   console.log(`- 本地配置：${DATA_DIR}`);
@@ -1961,9 +2830,12 @@ function help() {
   console.log(`词元用量采集器 ${VERSION}
 
 用法：
-  token-usage pair --code ABCD-EFGH
+  token-usage pair --code ABCD-EFGH [--antigravity | --antigravity-only | --no-antigravity] [--antigravity-since <ISO时间>]
+  token-usage pair --code ABCD-EFGH --antigravity-t3-profile <实例目录名|default> [--antigravity-since <ISO时间>]
+  token-usage repair-antigravity [--antigravity-t3-profile <实例目录名|default>] [--antigravity-since <ISO时间>]
+  token-usage antigravity-profiles
   token-usage run --once
-  token-usage preview
+  token-usage preview [--antigravity | --antigravity-t3-profile <实例目录名|default>]
   token-usage status
   token-usage doctor
   token-usage privacy
@@ -1975,11 +2847,18 @@ function help() {
 async function main() {
   const [command = "help", ...args] = process.argv.slice(2);
   if (command === "pair" || command === "connect") {
-    await pair(args);
+    await withRunLock(() => pair(args), { wait: true });
+  } else if (command === "repair-antigravity") {
+    await enableAntigravity([...args, "--check"]);
+    if (!args.includes("--check")) await finishInstall(await chooseRepairSource(args));
+  } else if (command === "antigravity-profiles") {
+    const profiles = await listAntigravityT3Profiles(HOME_DIR);
+    if (profiles.length) console.log(profiles.join("\n"));
+    else console.log("No local Antigravity T3 instances with readable usage files found.");
   } else if (command === "run" || command === "upload") {
-    await runOnce();
+    await withRunLock(() => runPairedUsage(args), { wait: args.includes("--verify-install") });
   } else if (command === "preview") {
-    await preview();
+    await preview(args);
   } else if (command === "status") {
     await status();
   } else if (command === "doctor") {
@@ -1992,6 +2871,12 @@ async function main() {
     if (args[0] === "install") await installService();
     else if (args[0] === "uninstall") await uninstallService();
     else await status();
+  } else if (command === "finish-install") {
+    await finishInstall();
+  } else if (command === "resolve-runtime") {
+    await resolveInstallerRuntime(args);
+  } else if (command === "probe-native-sqlite") {
+    await probeNativeSqlite();
   } else {
     help();
   }
@@ -2001,20 +2886,9 @@ const invokedPath = process.argv[1] ? pathToFileURL(path.resolve(process.argv[1]
 if (import.meta.url === invokedPath) {
   main().catch(async (error) => {
     const message = error instanceof Error ? error.message : String(error);
-    await mkdir(DATA_DIR, { recursive: true }).catch(() => {});
-    await writeFile(
-      STATUS_PATH,
-      `${JSON.stringify(
-        {
-          ok: false,
-          failedAt: new Date().toISOString(),
-          message,
-        },
-        null,
-        2,
-      )}\n`,
-      "utf8",
-    ).catch(() => {});
+    if (process.argv[2] === "run" || process.argv[2] === "upload") {
+      await replacePrivateJson(STATUS_PATH, { ok: false, failedAt: new Date().toISOString(), message }).catch(() => {});
+    }
     console.error(`错误：${message}`);
     process.exitCode = 1;
   });

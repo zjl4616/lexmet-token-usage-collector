@@ -10,6 +10,8 @@ import {
   parseClaudeFile,
   parseCodexFile,
   PRICING_VERSION,
+  buildHermesUsageEvents,
+  parseHermesLogLine,
   readProjectedJsonLines,
 } from "../src/token-usage-collector.mjs";
 
@@ -46,7 +48,7 @@ test("collector merges resumed files into one monotonic session snapshot", () =>
   assert.equal(merged.totalTokens, 2000);
   assert.equal(merged.startedAt, earlier.startedAt);
   assert.equal(merged.endedAt, staleSplit.endedAt);
-  assert.equal(merged.collectorVersion, "0.3.8");
+  assert.equal(merged.collectorVersion, "0.4.3");
 });
 
 test("OpenAI pricing separates cached input and applies long-context rates", () => {
@@ -85,6 +87,39 @@ test("pricing leaves unknown models explicitly uncalculated", () => {
     }),
     null,
   );
+});
+
+test("Hermes log parser keeps structured usage without retaining prompt text", () => {
+  const record = parseHermesLogLine(
+    "2026-07-28 08:01:02,123 INFO [session-hermes] agent.conversation_loop: API call #7: model=gpt-5.6-sol provider=custom in=100000 out=800 total=100800 latency=2.1s cache=90000/100000 (90%) prompt=must-not-be-read",
+  );
+  assert.equal(record.sessionId, "session-hermes");
+  assert.equal(record.model, "gpt-5.6-sol");
+  assert.equal(record.inputTokens, 100_000);
+  assert.equal(record.cacheReadTokens, 90_000);
+  assert.equal(record.outputTokens, 800);
+  assert.equal(record.totalTokens, 100_800);
+  assert.equal(JSON.stringify(record).includes("must-not-be-read"), false);
+});
+
+test("Hermes log usage is split by Shanghai date and priced like other structured sources", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "token-hermes-"));
+  const filePath = path.join(directory, "agent.log");
+  await writeFile(
+    filePath,
+    [
+      "2026-07-27 23:59:00,000 INFO [session-hermes] agent.conversation_loop: API call #1: model=gpt-5.6-sol provider=custom in=1000 out=100 total=1100 latency=1.0s cache=500/1000 (50%)",
+      "2026-07-28 00:01:00,000 INFO [session-hermes] agent.conversation_loop: API call #2: model=gpt-5.6-sol provider=custom in=2000 out=200 total=2200 latency=1.0s cache=1000/2000 (50%)",
+    ].join("\n"),
+  );
+  const events = await buildHermesUsageEvents({ hermesLogFiles: [filePath] });
+  assert.equal(events.length, 2);
+  assert.deepEqual(
+    events.map((event) => event.totalTokens),
+    [1100, 2200],
+  );
+  assert.equal(events.every((event) => event.source === "Hermes"), true);
+  assert.equal(events.every((event) => event.pricingVersion === PRICING_VERSION), true);
 });
 
 test("Codex parser reads only structured token counters", async () => {

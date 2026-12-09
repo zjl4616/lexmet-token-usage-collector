@@ -34,6 +34,24 @@ project at runtime.
 - Repository: <https://github.com/vibe-cafe/vibe-usage>
 - License: MIT
 
-The Codex physical-rollout selection and replay-boundary implementation was
-informed by Vibe Usage's open-source Codex parser. LexMet keeps its own
-privacy projection, event schema, pricing, upload protocol and tests.
+The Codex physical-rollout selection, replay-boundary implementation, and
+Antigravity cross-reference were informed by Vibe Usage's open-source parsers.
+LexMet keeps its own privacy projection, event schema, pricing, upload
+protocol and tests.
+
+## ccusage
+
+- Copyright © 2025 ryoppippi
+- Repository: <https://github.com/ccusage/ccusage>
+- License: MIT
+
+The Antigravity SQLite schema and protobuf field layout reference ccusage's
+open-source Antigravity parser.
+
+## T3 Code
+
+- Repository: <https://github.com/pingdotgg/t3code>
+- License: MIT
+
+T3 Antigravity instance isolation and `agy usage --json` environment isolation
+were informed by T3 Code's open-source Antigravity usage reader.
