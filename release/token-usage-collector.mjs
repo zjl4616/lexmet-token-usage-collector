@@ -3850,7 +3850,7 @@ async function readAntigravityQuota(homeDir, t3Profile) {
 }
 
 // src/token-usage-collector.mjs
-var VERSION = "0.4.3";
+var VERSION = "0.4.4";
 var PRICING_VERSION = generated_pricing_catalog_default.catalogVersion;
 var STATE_VERSION = 7;
 var PAIR_URL = "https://api.lexmet.com/api/token/v1/devices/pair";
@@ -4278,7 +4278,10 @@ async function parseCodexFile(filePath) {
     cacheReadTokens,
     cacheWriteTokens,
     reasoningTokens: numberValue(usage.reasoning_output_tokens),
-    totalTokens: numberValue(usage.total_tokens) || inputTokens + outputTokens,
+    totalTokens: Math.max(
+      numberValue(usage.total_tokens),
+      inputTokens + outputTokens
+    ),
     estimatedCostMicros: pricingCalculated ? estimatedCostMicros : 0,
     currency: "USD",
     pricingVersion: pricingCalculated ? PRICING_VERSION : "not_calculated",
@@ -4592,7 +4595,10 @@ function normalizedUsageSnapshot(usage) {
       numberValue(usage && usage.cache_write_input_tokens)
     ),
     reasoningTokens: numberValue(usage && usage.reasoning_output_tokens),
-    totalTokens: numberValue(usage && usage.total_tokens) || inputTokens + outputTokens
+    totalTokens: Math.max(
+      numberValue(usage && usage.total_tokens),
+      inputTokens + outputTokens
+    )
   };
 }
 function usageDelta(current, previous) {
@@ -4715,7 +4721,10 @@ function finalizeDailyEvents(buckets) {
       cacheWrite5mTokens: bucket.cacheWrite5mTokens,
       cacheWrite1hTokens: bucket.cacheWrite1hTokens,
       reasoningTokens: bucket.reasoningTokens,
-      totalTokens: bucket.totalTokens,
+      totalTokens: Math.max(
+        bucket.totalTokens,
+        bucket.inputTokens + bucket.outputTokens
+      ),
       estimatedCostMicros: pricingCalculated ? bucket.estimatedCostMicros : 0,
       currency: "USD",
       pricingVersion: pricingCalculated ? PRICING_VERSION : "not_calculated",
@@ -5978,6 +5987,19 @@ function shellQuote(value) {
 function windowsBatchValue(value) {
   return value.replaceAll("%", "%%");
 }
+function windowsHiddenLauncherScript() {
+  return [
+    'var fso = new ActiveXObject("Scripting.FileSystemObject");',
+    'var shell = new ActiveXObject("WScript.Shell");',
+    "shell.CurrentDirectory = fso.GetParentFolderName(WScript.ScriptFullName);",
+    String.raw`var exitCode = shell.Run('cmd.exe /d /v:off /c ".\\run.cmd"', 0, true);`,
+    "WScript.Quit(exitCode);",
+    ""
+  ].join("\r\n");
+}
+function windowsTaskCommand(launcherPath) {
+  return `wscript.exe //B //NoLogo //E:JScript "${launcherPath}"`;
+}
 async function installManagementCommand() {
   const collectorPath = path2.resolve(process.argv[1]);
   if (process.platform === "win32") {
@@ -6030,6 +6052,7 @@ function servicePaths() {
   }
   return {
     definition: path2.join(DATA_DIR, "run.cmd"),
+    launcher: path2.join(DATA_DIR, "run-hidden.js"),
     label: "TokenUsageCollector"
   };
 }
@@ -6063,7 +6086,7 @@ async function installService() {
   </array>
   ${environment}
   <key>RunAtLoad</key><true/>
-  <key>StartInterval</key><integer>1800</integer>
+  <key>StartInterval</key><integer>3600</integer>
   <key>StandardOutPath</key><string>${xmlEscape(LOG_PATH)}</string>
   <key>StandardErrorPath</key><string>${xmlEscape(LOG_PATH)}</string>
 </dict>
@@ -6087,11 +6110,11 @@ Type=oneshot
 ${environment}ExecStart=${systemdQuote(nodePath)} ${systemdQuote(collectorPath)} run --once
 `;
     const timer = `[Unit]
-Description=Run Token Usage Collector every 30 minutes
+Description=Run Token Usage Collector every 1 hour
 
 [Timer]
 OnBootSec=2min
-OnUnitActiveSec=30min
+OnUnitActiveSec=1h
 Persistent=true
 
 [Install]
@@ -6113,14 +6136,15 @@ WantedBy=timers.target
       ""
     ].join("\r\n");
     await writeFile(paths.definition, wrapper, "utf8");
-    const taskCommand = process.env.LOCALAPPDATA && !process.env.TOKEN_USAGE_DATA_DIR ? 'cmd.exe /d /v:on /c ""!LOCALAPPDATA!\\TokenUsage\\run.cmd""' : `cmd.exe /d /v:off /c ""${paths.definition}""`;
+    await writeFile(paths.launcher, windowsHiddenLauncherScript(), "ascii");
+    const taskCommand = windowsTaskCommand(paths.launcher);
     execFileSync("schtasks", [
       "/Create",
       "/F",
       "/SC",
-      "MINUTE",
+      "HOURLY",
       "/MO",
-      "30",
+      "1",
       "/TN",
       paths.label,
       "/TR",
@@ -6130,7 +6154,7 @@ WantedBy=timers.target
     throw new Error(`\u6682\u4E0D\u652F\u6301 ${process.platform}`);
   }
   if (!serviceStatus()) throw new Error("Collector background task could not be verified.");
-  console.log("Background task installed. The collector runs every 30 minutes.");
+  console.log("Background task installed. The collector runs every 1 hour.");
 }
 async function finishInstall(repairArgs) {
   if (repairArgs) await enableAntigravity(repairArgs);
@@ -6172,6 +6196,7 @@ async function uninstallService() {
   } else if (process.platform === "win32") {
     spawnSync2("schtasks", ["/Delete", "/F", "/TN", paths.label]);
     await rm(paths.definition, { force: true });
+    await rm(paths.launcher, { force: true });
   }
   console.log("\u540E\u53F0\u4EFB\u52A1\u5DF2\u5378\u8F7D\uFF0C\u672C\u5730\u7EDF\u8BA1\u6570\u636E\u548C\u8BBE\u5907\u914D\u5BF9\u4FE1\u606F\u4ECD\u4FDD\u7559");
 }
@@ -6308,5 +6333,7 @@ export {
   parseHermesLogFile,
   parseHermesLogLine,
   readProjectedJsonLines,
-  stableNodeExecutable
+  stableNodeExecutable,
+  windowsHiddenLauncherScript,
+  windowsTaskCommand
 };

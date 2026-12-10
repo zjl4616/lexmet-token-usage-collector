@@ -17,7 +17,7 @@ if not defined LEXMET_BOOT goto missingnode
 set "LEXMET_STAGE=%LEXMET_APP%\repair-%RANDOM%-%RANDOM%"
 mkdir "%LEXMET_STAGE%" || goto failed
 set "LEXMET_NEW=%LEXMET_STAGE%\token-usage-collector.mjs"
-set "LEXMET_HASH=e9a1158acc91352d5c01d5a5a71050c0da77bdf190ae22ff123fb8a0d54b3d54"
+set "LEXMET_HASH=66f44ddd3726d97f872d57b898128339a141437c09bcb216ecf67abd5df1e45e"
 echo Downloading the official LexMet collector...
 curl.exe -q --fail --silent --show-error --proto "=https" --connect-timeout 20 --max-time 120 --output "%LEXMET_NEW%" "https://www.lexmet.com/collector/token-usage-collector.mjs"
 if errorlevel 1 goto cleanupfailed

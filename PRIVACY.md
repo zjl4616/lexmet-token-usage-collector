@@ -49,4 +49,4 @@
 
 ## 本地写入
 
-macOS/Linux 默认写入 `~/.token-usage/`，Windows 默认写入 `%LOCALAPPDATA%\TokenUsage\`。后台任务仅创建或更新采集器自己的 LaunchAgent、systemd user timer 或 Windows 计划任务。
+macOS/Linux 默认写入 `~/.token-usage/`，Windows 默认写入 `%LOCALAPPDATA%\TokenUsage\`（含后台任务脚本 `run.cmd` 与 ASCII JScript 静默启动包装 `run-hidden.js`）。后台任务每 1 小时运行一次，仅创建或更新采集器自己的 LaunchAgent、systemd user timer 或 Windows 计划任务（Windows 通过 `wscript.exe //B //NoLogo //E:JScript` 静默调用 `run-hidden.js` 启动 `run.cmd`，不弹出控制台黑框）。

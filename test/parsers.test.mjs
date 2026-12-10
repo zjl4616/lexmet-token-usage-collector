@@ -48,7 +48,7 @@ test("collector merges resumed files into one monotonic session snapshot", () =>
   assert.equal(merged.totalTokens, 2000);
   assert.equal(merged.startedAt, earlier.startedAt);
   assert.equal(merged.endedAt, staleSplit.endedAt);
-  assert.equal(merged.collectorVersion, "0.4.3");
+  assert.equal(merged.collectorVersion, "0.4.4");
 });
 
 test("OpenAI pricing separates cached input and applies long-context rates", () => {
@@ -822,4 +822,112 @@ test("Claude cache writes preserve five-minute and one-hour TTL buckets", async 
   assert.equal(events[0].cacheWrite5mTokens, 200);
   assert.equal(events[0].cacheWrite1hTokens, 100);
   assert.equal(events[0].totalTokens, 920);
+});
+
+test("Codex parser and daily builder clamp underreported total_tokens to at least input plus output", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "token-codex-floor-"));
+  const underreportedPath = path.join(directory, "underreported.jsonl");
+  const largerPath = path.join(directory, "larger.jsonl");
+
+  await writeFile(
+    underreportedPath,
+    [
+      JSON.stringify({
+        timestamp: "2026-07-28T01:00:00.000Z",
+        type: "session_meta",
+        payload: { id: "session-underreported", model_provider: "openai" },
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-28T01:00:01.000Z",
+        type: "turn_context",
+        payload: { model: "gpt-5.6-sol" },
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-28T01:01:00.000Z",
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: {
+              input_tokens: 600,
+              output_tokens: 100,
+              total_tokens: 400,
+            },
+            last_token_usage: {
+              input_tokens: 600,
+              output_tokens: 100,
+              total_tokens: 400,
+            },
+          },
+        },
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-28T01:02:00.000Z",
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: {
+              input_tokens: 900,
+              output_tokens: 150,
+              total_tokens: 800,
+            },
+          },
+        },
+      }),
+    ].join("\n"),
+  );
+
+  await writeFile(
+    largerPath,
+    [
+      JSON.stringify({
+        timestamp: "2026-07-28T02:00:00.000Z",
+        type: "session_meta",
+        payload: { id: "session-larger", model_provider: "openai" },
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-28T02:00:01.000Z",
+        type: "turn_context",
+        payload: { model: "gpt-5.6-sol" },
+      }),
+      JSON.stringify({
+        timestamp: "2026-07-28T02:01:00.000Z",
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: {
+              input_tokens: 300,
+              output_tokens: 50,
+              total_tokens: 420,
+            },
+          },
+        },
+      }),
+    ].join("\n"),
+  );
+
+  const parsedUnderreported = await parseCodexFile(underreportedPath);
+  assert.equal(parsedUnderreported.inputTokens, 900);
+  assert.equal(parsedUnderreported.outputTokens, 150);
+  assert.equal(parsedUnderreported.totalTokens, 1050);
+
+  const parsedLarger = await parseCodexFile(largerPath);
+  assert.equal(parsedLarger.inputTokens, 300);
+  assert.equal(parsedLarger.outputTokens, 50);
+  assert.equal(parsedLarger.totalTokens, 420);
+
+  const events = await buildDailyUsageEvents({
+    codexFiles: [underreportedPath, largerPath],
+  });
+  assert.equal(events.length, 2);
+  const clampedEvent = events.find((event) => event.inputTokens === 900);
+  const preservedEvent = events.find((event) => event.inputTokens === 300);
+  assert.ok(clampedEvent);
+  assert.equal(clampedEvent.outputTokens, 150);
+  assert.equal(clampedEvent.totalTokens, 1050);
+  assert.ok(preservedEvent);
+  assert.equal(preservedEvent.outputTokens, 50);
+  assert.equal(preservedEvent.totalTokens, 420);
 });

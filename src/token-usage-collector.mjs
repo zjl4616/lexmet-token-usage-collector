@@ -31,7 +31,7 @@ import {
   readAntigravityUsage,
 } from "./antigravity.mjs";
 
-const VERSION = "0.4.3";
+const VERSION = "0.4.4";
 export const PRICING_VERSION = pricingCatalog.catalogVersion;
 const STATE_VERSION = 7;
 const PAIR_URL =
@@ -557,8 +557,10 @@ export async function parseCodexFile(filePath) {
     cacheReadTokens,
     cacheWriteTokens,
     reasoningTokens: numberValue(usage.reasoning_output_tokens),
-    totalTokens:
-      numberValue(usage.total_tokens) || inputTokens + outputTokens,
+    totalTokens: Math.max(
+      numberValue(usage.total_tokens),
+      inputTokens + outputTokens,
+    ),
     estimatedCostMicros: pricingCalculated ? estimatedCostMicros : 0,
     currency: "USD",
     pricingVersion: pricingCalculated ? PRICING_VERSION : "not_calculated",
@@ -906,9 +908,10 @@ function normalizedUsageSnapshot(usage) {
       numberValue(usage && usage.cache_write_input_tokens),
     ),
     reasoningTokens: numberValue(usage && usage.reasoning_output_tokens),
-    totalTokens:
-      numberValue(usage && usage.total_tokens) ||
+    totalTokens: Math.max(
+      numberValue(usage && usage.total_tokens),
       inputTokens + outputTokens,
+    ),
   };
 }
 
@@ -1039,7 +1042,10 @@ function finalizeDailyEvents(buckets) {
         cacheWrite5mTokens: bucket.cacheWrite5mTokens,
         cacheWrite1hTokens: bucket.cacheWrite1hTokens,
         reasoningTokens: bucket.reasoningTokens,
-        totalTokens: bucket.totalTokens,
+        totalTokens: Math.max(
+          bucket.totalTokens,
+          bucket.inputTokens + bucket.outputTokens,
+        ),
         estimatedCostMicros: pricingCalculated
           ? bucket.estimatedCostMicros
           : 0,
@@ -2563,6 +2569,21 @@ function windowsBatchValue(value) {
   return value.replaceAll("%", "%%");
 }
 
+export function windowsHiddenLauncherScript() {
+  return [
+    'var fso = new ActiveXObject("Scripting.FileSystemObject");',
+    'var shell = new ActiveXObject("WScript.Shell");',
+    "shell.CurrentDirectory = fso.GetParentFolderName(WScript.ScriptFullName);",
+    String.raw`var exitCode = shell.Run('cmd.exe /d /v:off /c ".\\run.cmd"', 0, true);`,
+    "WScript.Quit(exitCode);",
+    "",
+  ].join("\r\n");
+}
+
+export function windowsTaskCommand(launcherPath) {
+  return `wscript.exe //B //NoLogo //E:JScript "${launcherPath}"`;
+}
+
 async function installManagementCommand() {
   const collectorPath = path.resolve(process.argv[1]);
   if (process.platform === "win32") {
@@ -2610,6 +2631,7 @@ function servicePaths() {
   }
   return {
     definition: path.join(DATA_DIR, "run.cmd"),
+    launcher: path.join(DATA_DIR, "run-hidden.js"),
     label: "TokenUsageCollector",
   };
 }
@@ -2647,7 +2669,7 @@ async function installService() {
   </array>
   ${environment}
   <key>RunAtLoad</key><true/>
-  <key>StartInterval</key><integer>1800</integer>
+  <key>StartInterval</key><integer>3600</integer>
   <key>StandardOutPath</key><string>${xmlEscape(LOG_PATH)}</string>
   <key>StandardErrorPath</key><string>${xmlEscape(LOG_PATH)}</string>
 </dict>
@@ -2671,11 +2693,11 @@ Type=oneshot
 ${environment}ExecStart=${systemdQuote(nodePath)} ${systemdQuote(collectorPath)} run --once
 `;
     const timer = `[Unit]
-Description=Run Token Usage Collector every 30 minutes
+Description=Run Token Usage Collector every 1 hour
 
 [Timer]
 OnBootSec=2min
-OnUnitActiveSec=30min
+OnUnitActiveSec=1h
 Persistent=true
 
 [Install]
@@ -2694,17 +2716,15 @@ WantedBy=timers.target
       "exit /b %errorlevel%", "",
     ].join("\r\n");
     await writeFile(paths.definition, wrapper, "utf8");
-    // Delayed expansion keeps any literal percent signs in the default user path.
-    const taskCommand = process.env.LOCALAPPDATA && !process.env.TOKEN_USAGE_DATA_DIR
-      ? 'cmd.exe /d /v:on /c ""!LOCALAPPDATA!\\TokenUsage\\run.cmd""'
-      : `cmd.exe /d /v:off /c ""${paths.definition}""`;
+    await writeFile(paths.launcher, windowsHiddenLauncherScript(), "ascii");
+    const taskCommand = windowsTaskCommand(paths.launcher);
     execFileSync("schtasks", [
       "/Create",
       "/F",
       "/SC",
-      "MINUTE",
+      "HOURLY",
       "/MO",
-      "30",
+      "1",
       "/TN",
       paths.label,
       "/TR",
@@ -2714,7 +2734,7 @@ WantedBy=timers.target
     throw new Error(`暂不支持 ${process.platform}`);
   }
   if (!serviceStatus()) throw new Error("Collector background task could not be verified.");
-  console.log("Background task installed. The collector runs every 30 minutes.");
+  console.log("Background task installed. The collector runs every 1 hour.");
 }
 
 async function finishInstall(repairArgs) {
@@ -2758,6 +2778,7 @@ async function uninstallService() {
   } else if (process.platform === "win32") {
     spawnSync("schtasks", ["/Delete", "/F", "/TN", paths.label]);
     await rm(paths.definition, { force: true });
+    await rm(paths.launcher, { force: true });
   }
   console.log("后台任务已卸载，本地统计数据和设备配对信息仍保留");
 }

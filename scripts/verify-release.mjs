@@ -77,7 +77,7 @@ if (!windowsRepair.every((byte) => byte < 128)) {
 console.log(
   JSON.stringify(
     {
-      collectorVersion: "0.4.3",
+      collectorVersion: "0.4.4",
       sourceBuildSha256: bundleDigest,
       onlineCollectorSha256: publishedDigest,
       installerSha256: {
