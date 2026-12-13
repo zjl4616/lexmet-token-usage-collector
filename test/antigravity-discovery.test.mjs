@@ -293,3 +293,96 @@ test("an explicitly selected T3 path cannot follow a link into a separate profil
   assert.equal(selected.roots.t3, false);
   assert.deepEqual(selected.events, []);
 });
+
+test("relocated T3 storage symlinks work when isolated while conversation symlinks stay blocked", {
+  skip: !hasSQLite || process.platform === "win32",
+}, async (t) => {
+  const homeDir = await fixtureHome(t);
+  const externalDrive = await mkdtemp(path.join(tmpdir(), "lexmet-external-drive-"));
+  t.after(() => rm(externalDrive, { recursive: true, force: true }));
+
+  const externalT3Storage = path.join(externalDrive, "T3-antigravity-acp");
+  await createDatabase(path.join(externalT3Storage, "conversations"), "one.db", sessionSql("relocated-t3", 500));
+  const profileDir = path.join(homeDir, ".t3", "userdata", "providers", "antigravity", firstProfile);
+  await mkdir(profileDir, { recursive: true });
+  await symlink(externalT3Storage, path.join(profileDir, "antigravity-acp"), "dir");
+
+  assert.deepEqual(await listAntigravityT3Profiles(homeDir), [firstProfile]);
+  const complete = await readAntigravityUsage({ homeDir, now, t3Profile: firstProfile });
+  assert.equal(complete.state, "complete");
+  assert.equal(complete.roots.t3, true);
+  assert.equal(complete.failedFiles, 0);
+  assert.deepEqual(complete.events.map(({ totalTokens }) => totalTokens), [525]);
+
+  const outsideDb = await createDatabase(path.join(externalDrive, "other-account"), "sneaky.db", sessionSql("leak", 900));
+  await symlink(outsideDb, path.join(externalT3Storage, "conversations", "sneaky.db"));
+  const partial = await readAntigravityUsage({ homeDir, now, t3Profile: firstProfile });
+  assert.equal(partial.state, "partial");
+  assert.equal(partial.failedFiles, 1);
+  assert.deepEqual(partial.events.map(({ totalTokens }) => totalTokens), [525]);
+});
+
+test("relocated standard and T3 storage symlinks enforce cross-instance isolation and fail closed when unmounted", {
+  skip: !hasSQLite || process.platform === "win32",
+}, async (t) => {
+  const homeDir = await fixtureHome(t);
+  const externalDrive = await mkdtemp(path.join(tmpdir(), "lexmet-external-drive-"));
+  t.after(() => rm(externalDrive, { recursive: true, force: true }));
+
+  const externalDesktop = path.join(externalDrive, "gemini-antigravity");
+  const externalT3 = path.join(externalDrive, "T3-antigravity-acp");
+  await createDatabase(path.join(externalDesktop, "conversations"), "desk.db", sessionSql("desk-call", 200));
+  await createDatabase(path.join(externalT3, "conversations"), "t3.db", sessionSql("t3-call", 300));
+
+  await mkdir(path.join(homeDir, ".gemini"), { recursive: true });
+  await symlink(externalDesktop, path.join(homeDir, ".gemini", "antigravity"), "dir");
+  const firstProfileDir = path.join(homeDir, ".t3", "userdata", "providers", "antigravity", firstProfile);
+  await mkdir(firstProfileDir, { recursive: true });
+  await symlink(externalT3, path.join(firstProfileDir, "antigravity-acp"), "dir");
+
+  const isolatedDesktop = await readAntigravityUsage({ homeDir, now, scope: "default" });
+  assert.equal(isolatedDesktop.state, "complete");
+  assert.equal(isolatedDesktop.roots.desktop, true);
+  assert.deepEqual(isolatedDesktop.events.map(({ totalTokens }) => totalTokens), [225]);
+
+  const isolatedT3 = await readAntigravityUsage({ homeDir, now, t3Profile: firstProfile });
+  assert.equal(isolatedT3.state, "complete");
+  assert.equal(isolatedT3.roots.t3, true);
+  assert.deepEqual(isolatedT3.events.map(({ totalTokens }) => totalTokens), [325]);
+
+  // Another T3 profile symlinking its antigravity-acp to the first T3 profile fails closed.
+  const secondProfileDir = path.join(homeDir, ".t3", "userdata", "providers", "antigravity", secondProfile);
+  await mkdir(secondProfileDir, { recursive: true });
+  await symlink(path.join(firstProfileDir, "antigravity-acp"), path.join(secondProfileDir, "antigravity-acp"), "dir");
+  const stolenT3 = await readAntigravityUsage({ homeDir, now, t3Profile: secondProfile });
+  assert.equal(stolenT3.state, "partial");
+  assert.equal(stolenT3.failedFiles, 1);
+  assert.deepEqual(stolenT3.events, []);
+  await rm(path.join(secondProfileDir, "antigravity-acp"));
+
+  // Sharing the same external target between standard root and T3 profile rejects both.
+  await symlink(externalDesktop, path.join(secondProfileDir, "antigravity-acp"), "dir");
+  const sharedDesktop = await readAntigravityUsage({ homeDir, now, scope: "default" });
+  const sharedT3 = await readAntigravityUsage({ homeDir, now, t3Profile: secondProfile });
+  assert.equal(sharedDesktop.state, "partial");
+  assert.deepEqual(sharedDesktop.events, []);
+  assert.equal(sharedT3.state, "partial");
+  assert.deepEqual(sharedT3.events, []);
+  await rm(path.join(secondProfileDir, "antigravity-acp"));
+
+  // Symlinking storage to a parent/home directory fails closed.
+  await createDatabase(path.join(homeDir, "conversations"), "home.db", sessionSql("home-call", 400));
+  await symlink(homeDir, path.join(secondProfileDir, "antigravity-acp"), "dir");
+  const parentLink = await readAntigravityUsage({ homeDir, now, t3Profile: secondProfile });
+  assert.equal(parentLink.state, "partial");
+  assert.equal(parentLink.failedFiles, 1);
+  assert.deepEqual(parentLink.events, []);
+  await rm(path.join(secondProfileDir, "antigravity-acp"));
+
+  // Broken/unmounted external drive symlink reports partial rather than no_source.
+  await symlink(path.join(externalDrive, "unmounted-target"), path.join(secondProfileDir, "antigravity-acp"), "dir");
+  const unmounted = await readAntigravityUsage({ homeDir, now, t3Profile: secondProfile });
+  assert.equal(unmounted.state, "partial");
+  assert.equal(unmounted.failedFiles, 1);
+  assert.deepEqual(unmounted.events, []);
+});

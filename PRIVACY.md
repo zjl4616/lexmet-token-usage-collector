@@ -4,7 +4,7 @@
 
 采集器扫描 Codex 活跃/归档会话、Claude Code 的 JSONL 日志与 Hermes 结构化调用日志（`state.db` 仅作轮转补充）。流式解析器只保留允许的 Token、模型、时间、会话关系和任务边界字段；未知正文不会写入状态文件或上传。
 
-启用 Antigravity 后，采集器通过 Node.js `node:sqlite` 或本机 `sqlite3`（只读模式、`query_only=ON`、`trusted_schema=OFF`）读取选定桌面端/CLI 或单个 T3 实例对话库中的模型、起止时间与 Token 计数，不读取对话正文，也不跟随符号链接。本机已登录支持 `agy usage --json` 的 CLI 时，随心跳上报官方返回的额度分组、窗口、剩余比例与重置时间，不读取或上传 Google 登录凭据。
+启用 Antigravity 后，采集器通过 Node.js `node:sqlite` 或本机 `sqlite3`（只读模式、`query_only=ON`、`trusted_schema=OFF`）读取选定桌面端/CLI 或单个 T3 实例对话库中的模型、起止时间与 Token 计数，不读取对话正文，仅允许已隔离的顶层存储目录迁移软链接，不跟随 `conversations` 内部或跨实例符号链接。本机已登录支持 `agy usage --json` 的 CLI 时，随心跳上报官方返回的额度分组、窗口、剩余比例与重置时间，不读取或上传 Google 登录凭据。
 
 采集器为查找并打开日志，可以在进程内短暂持有完整文件路径。状态文件只保存来源标识和相对路径的 SHA-256（以及 Antigravity 同步响应哈希指纹），不保存或上传完整路径。
 

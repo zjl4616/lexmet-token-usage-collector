@@ -1,6 +1,6 @@
 {
   "name": "lexmet-token-usage-collector",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "private": true,
   "type": "module",
   "description": "Public audit source for the LexMet token usage collector",

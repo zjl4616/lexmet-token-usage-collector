@@ -12,7 +12,7 @@ $ErrorActionPreference = "Stop"
 $AssetBase = "https://www.lexmet.com/collector"
 $DataDir = if ($env:TOKEN_USAGE_DATA_DIR) { $env:TOKEN_USAGE_DATA_DIR } else { Join-Path $env:LOCALAPPDATA "TokenUsage" }
 $InstallDir = Join-Path $DataDir "app"
-$CollectorSha256 = "66f44ddd3726d97f872d57b898128339a141437c09bcb216ecf67abd5df1e45e"
+$CollectorSha256 = "3da6c49a00b72f02125cb3dba0d2519e3269213036ce7d122c5457e7d9710c01"
 $AllowedAssetUrls = @(
   "$AssetBase/token-usage-collector.mjs",
   "$AssetBase/token-usage-collector.mjs.sha256"

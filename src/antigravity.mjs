@@ -578,19 +578,117 @@ function isWithinDirectory(directory, base) {
     !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
-async function inspectConversations(base, storage) {
+function isSameOrWithinDirectory(directory, base) {
+  return directory === base || isWithinDirectory(directory, base);
+}
+
+function overlapsAnyDirectory(target, bases) {
+  return bases.some(
+    (base) =>
+      Boolean(base) &&
+      (isSameOrWithinDirectory(target, base) || isWithinDirectory(base, target)),
+  );
+}
+
+async function existingRealpath(target) {
+  try {
+    return await realpath(target);
+  } catch {
+    return null;
+  }
+}
+
+function standardStoragePaths(homeDir) {
+  const gemini = path.join(homeDir, ".gemini");
+  // These active storage layouts are documented by https://ccusage.com/guide/antigravity/.
+  return [
+    ["desktop", gemini, "antigravity"],
+    ["desktop", gemini, "antigravity-ide"],
+    ["desktop", path.join(homeDir, ".config"), "antigravity"],
+    ["cli", gemini, "antigravity-cli"],
+    ["cli", gemini, "antigravity-acp"],
+  ];
+}
+
+async function t3ProfileIds(homeDir) {
+  try {
+    const entries = await readdir(t3AntigravityBase(homeDir), { withFileTypes: true });
+    return entries.filter((entry) => PROFILE_ID.test(entry.name)).map((entry) => entry.name).sort();
+  } catch {
+    return [];
+  }
+}
+
+async function forbiddenRelocationBases(homeDir, { excludeProfileId = null, excludeStandard = false } = {}) {
+  const candidates = [t3AntigravityBase(homeDir)];
+  const backupPath = path.join(homeDir, ".gemini", "antigravity-backup");
+  if (excludeStandard) {
+    candidates.push(backupPath);
+  } else {
+    candidates.push(
+      path.join(homeDir, ".gemini"),
+      path.join(homeDir, ".config", "antigravity"),
+      backupPath,
+      ...standardStoragePaths(homeDir).map(([, base, storage]) => path.join(base, storage)),
+    );
+  }
+  for (const id of await t3ProfileIds(homeDir)) {
+    if (excludeProfileId && id === excludeProfileId) continue;
+    candidates.push(path.join(t3AntigravityBase(homeDir), id, "antigravity-acp"));
+  }
+  const resolved = await Promise.all(candidates.map(existingRealpath));
+  return [...new Set(resolved.filter(Boolean))];
+}
+
+async function inspectConversations(
+  base,
+  storage,
+  { allowRelocatedStorage = false, getForbiddenBases = null } = {},
+) {
   const inventory = emptyConversations();
   let root;
   let rootExists = false;
   try {
     const realBase = await realpath(base);
-    const designated = path.join(realBase, storage, "conversations");
-    await lstat(designated);
-    rootExists = true;
-    root = await realpath(designated);
-    if (!isWithinDirectory(root, realBase)) return emptyConversations(1);
+    const storagePath = path.join(realBase, storage);
+    let realStorage;
+    try {
+      const storageStat = await lstat(storagePath);
+      rootExists = true;
+      if (storageStat.isSymbolicLink()) {
+        if (!allowRelocatedStorage) return emptyConversations(1);
+        realStorage = await realpath(storagePath);
+        if (!(await lstat(realStorage)).isDirectory() || path.dirname(realStorage) === realStorage) {
+          return emptyConversations(1);
+        }
+        if (isSameOrWithinDirectory(realBase, realStorage)) return emptyConversations(1);
+        if (!isWithinDirectory(realStorage, realBase)) {
+          const forbiddenBases = getForbiddenBases ? await getForbiddenBases() : [];
+          if (overlapsAnyDirectory(realStorage, forbiddenBases)) return emptyConversations(1);
+        }
+      } else if (storageStat.isDirectory()) {
+        realStorage = await realpath(storagePath);
+        if (!isWithinDirectory(realStorage, realBase)) return emptyConversations(1);
+      } else {
+        return emptyConversations(1);
+      }
+    } catch (error) {
+      return emptyConversations(Number(rootExists || error.code !== "ENOENT"));
+    }
+
+    rootExists = false;
+    const designated = path.join(realStorage, "conversations");
+    try {
+      const designatedStat = await lstat(designated);
+      rootExists = true;
+      if (designatedStat.isSymbolicLink() || !designatedStat.isDirectory()) return emptyConversations(1);
+      root = await realpath(designated);
+      if (!isWithinDirectory(root, realStorage)) return emptyConversations(1);
+    } catch (error) {
+      return emptyConversations(Number(rootExists || error.code !== "ENOENT"));
+    }
   } catch (error) {
-    return emptyConversations(Number(rootExists || error.code !== "ENOENT"));
+    return emptyConversations(Number(error.code !== "ENOENT"));
   }
   const pending = [root];
   while (pending.length) {
@@ -635,7 +733,10 @@ async function inspectT3Profile(homeDir, profileId) {
   } catch (error) {
     return emptyConversations(Number(error.code !== "ENOENT"));
   }
-  return inspectConversations(directory, "antigravity-acp");
+  return inspectConversations(directory, "antigravity-acp", {
+    allowRelocatedStorage: true,
+    getForbiddenBases: () => forbiddenRelocationBases(homeDir, { excludeProfileId: profileId }),
+  });
 }
 
 async function discoverT3Profiles(homeDir) {
@@ -672,16 +773,15 @@ async function discoverDatabases(homeDir, t3Profile, scope) {
     };
   }
   const gemini = path.join(homeDir, ".gemini");
-  // These active storage layouts are documented by https://ccusage.com/guide/antigravity/.
-  const locations = [
-    ["desktop", gemini, "antigravity"],
-    ["desktop", gemini, "antigravity-ide"],
-    ["desktop", path.join(homeDir, ".config"), "antigravity"],
-    ["cli", gemini, "antigravity-cli"],
-    ["cli", gemini, "antigravity-acp"],
-  ];
+  const locations = standardStoragePaths(homeDir);
+  const standardForbidden = () => forbiddenRelocationBases(homeDir, { excludeStandard: true });
   const [inventories, backup, t3] = await Promise.all([
-    Promise.all(locations.map(([, base, storage]) => inspectConversations(base, storage))),
+    Promise.all(locations.map(([, base, storage]) =>
+      inspectConversations(base, storage, {
+        allowRelocatedStorage: true,
+        getForbiddenBases: standardForbidden,
+      }),
+    )),
     inspectConversations(gemini, "antigravity-backup"),
     defaultOnly ? { profiles: [], errors: 0 } : discoverT3Profiles(homeDir),
   ]);

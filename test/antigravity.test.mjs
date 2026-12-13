@@ -366,7 +366,7 @@ test("opt-in is paired locally and coverage is sent only after all upload acknow
   const disabled = await requestLog(home);
   assert.equal(disabled.some(({ url }) => url.endsWith("/antigravity/events")), false);
   const disabledHeartbeat = disabled.find(({ url }) => url.endsWith("/heartbeat")).body;
-  assert.equal(disabledHeartbeat.collectorVersion, "0.4.4");
+  assert.equal(disabledHeartbeat.collectorVersion, "0.4.5");
   assert.equal(disabledHeartbeat.antigravityStatus.state, "disabled");
   assert.equal(disabledHeartbeat.antigravityScannedAt, undefined);
 

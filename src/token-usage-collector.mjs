@@ -31,7 +31,7 @@ import {
   readAntigravityUsage,
 } from "./antigravity.mjs";
 
-const VERSION = "0.4.4";
+const VERSION = "0.4.5";
 export const PRICING_VERSION = pricingCatalog.catalogVersion;
 const STATE_VERSION = 7;
 const PAIR_URL =

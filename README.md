@@ -1,6 +1,6 @@
 # LexMet Token Usage Collector
 
-词元用量（LexMet）本地采集器的公开审计源码。当前版本为 `0.4.4`，支持 Windows、macOS 和 Linux，读取 Codex、Claude Code、Hermes 及（启用时）Antigravity 的本地结构化 Token 计数，并每 1 小时向词元用量服务同步一次。
+词元用量（LexMet）本地采集器的公开审计源码。当前版本为 `0.4.5`，支持 Windows、macOS 和 Linux，读取 Codex、Claude Code、Hermes 及（启用时）Antigravity 的本地结构化 Token 计数，并每 1 小时向词元用量服务同步一次。
 
 正式网站：<https://www.lexmet.com/>
 
@@ -26,7 +26,7 @@
 - `~/.codex/archived_sessions/**/*.jsonl`
 - `~/.claude/projects/**/*.jsonl`
 - `~/.hermes/logs/agent.log*` 及 `~/.hermes/state.db`（可选只读补充）
-- 启用 Antigravity 时：以只读方式读取 `~/.gemini/{antigravity,antigravity-ide,antigravity-cli,antigravity-acp}/conversations`、`~/.config/antigravity/conversations` 或所选 T3 实例下 `antigravity-acp/conversations` 中的 SQLite 用量元数据（不跟随符号链接），并可调用本机 `agy usage --json` 获取公开额度余量与重置时间
+- 启用 Antigravity 时：以只读方式读取 `~/.gemini/{antigravity,antigravity-ide,antigravity-cli,antigravity-acp}/conversations`、`~/.config/antigravity/conversations` 或所选 T3 实例下 `antigravity-acp/conversations` 中的 SQLite 用量元数据（仅允许存储根目录外置迁移软链接且与其他实例隔离，不跟随 `conversations` 目录内部或跨实例符号链接），并可调用本机 `agy usage --json` 获取公开额度余量与重置时间
 - 采集器自己的 `~/.token-usage/**`；Windows 对应 `%LOCALAPPDATA%\TokenUsage\**`
 
 采集器只投影结构化 Token 计数、模型、不可逆哈希标识和时间字段。它不会上传提示词、模型回复、代码正文、文件正文、项目名、完整本机路径、API Key、Cookie、OAuth Token 或密码。
@@ -53,7 +53,7 @@
 
 下载和业务请求都拒绝网络重定向，API 地址不能通过命令行参数或本地配置覆盖。价格目录在发布时打包进采集器，运行时不会访问 GitHub、sub2 或 LiteLLM。
 
-`0.4.4` 在 `0.4.3` 的 Antigravity 与精确对账能力基础上，新增 Windows 计划任务通过 `wscript.exe` 静默运行 `run-hidden.js` 拉起 `run.cmd` 以消除黑框弹窗、将各平台自动同步周期调整为每 1 小时一次，并确保 Codex 与 Hermes 的 `totalTokens` 不少于 `inputTokens + outputTokens`。
+`0.4.5` 在 `0.4.4` 基础上允许将顶层 Antigravity 存储目录（如 `antigravity-acp` 或 `~/.gemini/antigravity`）通过软链接迁移至外置盘，同时保持跨账号与跨实例隔离、继续拒绝 `conversations` 内部或跨实例符号链接，并在外置盘未挂载时安全降级为 `partial`。
 
 ## 本地审计
 
