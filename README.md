@@ -1,6 +1,6 @@
 # LexMet Token Usage Collector
 
-词元用量（LexMet）本地采集器的公开审计源码。当前版本为 `0.4.5`，支持 Windows、macOS 和 Linux，读取 Codex、Claude Code、Hermes 及（启用时）Antigravity 的本地结构化 Token 计数，并每 1 小时向词元用量服务同步一次。
+词元用量（LexMet）本地采集器的公开审计源码。当前版本为 `0.4.6`，支持 Windows、macOS 和 Linux，读取 Codex、Claude Code、Hermes 及（启用时）Antigravity 的本地结构化 Token 计数，并每 1 小时向词元用量服务同步一次。
 
 正式网站：<https://www.lexmet.com/>
 
@@ -52,6 +52,10 @@
 - `https://api.lexmet.com/api/token/v1/antigravity/events`
 
 下载和业务请求都拒绝网络重定向，API 地址不能通过命令行参数或本地配置覆盖。价格目录在发布时打包进采集器，运行时不会访问 GitHub、sub2 或 LiteLLM。
+
+0.4.6 增加家庭用量对账。采集器按已选来源复查最近 7 天内可读的 Gemini 记录，补传缺失记录并标记计数冲突。本人在家庭页同意共享 Google 邮箱后，设备可核对当前登录，发现不一致时暂停该来源。核对时的登录无法证明每次历史调用的账号。
+
+现有安装不会自动更换程序。已配对设备可在官网连接页使用修复或升级入口，保留原有配对。
 
 `0.4.5` 在 `0.4.4` 基础上允许将顶层 Antigravity 存储目录（如 `antigravity-acp` 或 `~/.gemini/antigravity`）通过软链接迁移至外置盘，同时保持跨账号与跨实例隔离、继续拒绝 `conversations` 内部或跨实例符号链接，并在外置盘未挂载时安全降级为 `partial`。
 

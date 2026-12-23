@@ -3014,11 +3014,22 @@ var generated_pricing_catalog_default = {
 };
 
 // src/antigravity.mjs
-import { accessSync, constants } from "node:fs";
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  copyFileSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from "node:fs";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { devNull } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 var ANTIGRAVITY_SOURCE = "Antigravity";
 var ANTIGRAVITY_RETENTION_DAYS = 31;
@@ -3703,7 +3714,90 @@ async function listAntigravityT3Profiles(homeDir) {
   const { profiles } = await discoverT3Profiles(homeDir);
   return profiles.map(({ id }) => id);
 }
+async function compareFamilyLogin(homeDir, selected, scope, binding) {
+  try {
+    let profileId = selected;
+    let source;
+    if (!profileId && scope !== "default") {
+      const selection = await antigravitySourceSelection(homeDir);
+      if (selection?.required) return "unavailable";
+      if (!selection?.hasDefault && selection?.profiles?.length === 1) profileId = selection.profiles[0];
+    }
+    if (profileId) {
+      source = t3QuotaSource(t3AntigravityDirectory(homeDir, profileId));
+    } else {
+      const active = [];
+      for (const [, base, storage] of standardStoragePaths(homeDir)) {
+        const directory2 = path.join(base, storage);
+        if (lstatSync(path.join(directory2, "conversations"), { throwIfNoEntry: false })) active.push(directory2);
+      }
+      if (active.length !== 1) return "unavailable";
+      const directory = active[0];
+      if (await realpath(directory) !== path.join(await realpath(homeDir), path.relative(homeDir, directory)) || lstatSync(path.join(homeDir, ".gemini", "antigravity-unified-session"), { throwIfNoEntry: false })) return "unavailable";
+      const name = "antigravity-oauth-token";
+      if ([name + "-unified", name + "-unified-session"].some((file2) => lstatSync(path.join(directory, file2), { throwIfNoEntry: false }))) return "unavailable";
+      source = { directory, name };
+    }
+    if (!source) return "unavailable";
+    const file = path.join(source.directory, source.name);
+    const stat2 = await lstat(file);
+    if (!stat2.isFile() || stat2.size > 65536) return "unavailable";
+    const email = JSON.parse(readFileSync(file, "utf8")).id_token_email;
+    if (typeof email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(email.trim())) return "unavailable";
+    const value = createHash("sha256").update(binding.bindingId + "\n" + email.trim().toLowerCase()).digest("hex");
+    return value === binding.expectedDigest ? "matched" : "mismatch";
+  } catch {
+    return "unavailable";
+  }
+}
+function matchesLogin(bytes, digest) {
+  const email = JSON.parse(bytes.toString("utf8")).id_token_email;
+  return typeof email === "string" && email.trim().length > 0 && createHash("sha256").update(email.trim().toLowerCase()).digest("hex") === digest;
+}
+async function verifyCombinedLogin(homeDir, profileId, digest) {
+  const rejected = new Error("Antigravity account or source verification failed. Upload blocked.");
+  try {
+    if (!PROFILE_ID.test(digest || "")) throw rejected;
+    const profile = path.join(t3AntigravityDirectory(homeDir, profileId), "antigravity-acp");
+    const cli = path.join(homeDir, ".gemini", "antigravity-cli");
+    const marker = path.join(homeDir, ".gemini", "antigravity-unified-session");
+    const token = path.join(profile, "antigravity-oauth-token");
+    if (await realpath(profile) !== profile || await realpath(cli) !== cli || !(await lstat(marker)).isFile() || !(await lstat(token)).isFile() || t3QuotaSource(path.dirname(profile))?.name !== "antigravity-oauth-token" || !matchesLogin(readFileSync(token), digest)) throw rejected;
+    for (const name of ["antigravity-oauth-token", "antigravity-oauth-token-unified"]) {
+      if (lstatSync(path.join(cli, name), { throwIfNoEntry: false })) throw rejected;
+    }
+    const result = spawnSync(
+      "/usr/bin/secret-tool",
+      ["lookup", "service", "gemini", "username", "antigravity-unified"],
+      { timeout: 5e3, maxBuffer: 65536, stdio: ["ignore", "pipe", "ignore"] }
+    );
+    if (result.status !== 0 || !matchesLogin(result.stdout, digest)) throw rejected;
+  } catch {
+    throw rejected;
+  }
+}
+async function discoverCombined(homeDir, profileId) {
+  const profile = t3AntigravityDirectory(homeDir, profileId);
+  const [t3, cli] = await Promise.all([
+    inspectConversations(profile, "antigravity-acp"),
+    inspectConversations(path.join(homeDir, ".gemini"), "antigravity-cli")
+  ]);
+  if (!t3.files.length || !cli.files.length || t3.errors || cli.errors) {
+    throw new Error("Both Antigravity sources must be readable.");
+  }
+  return {
+    roots: { t3: true, cli: true },
+    files: [.../* @__PURE__ */ new Set([...t3.files, ...cli.files])],
+    unsupported: [...t3.unsupported, ...cli.unsupported],
+    errors: 0,
+    scope: "t3+cli",
+    t3Candidates: 1,
+    profileRequired: false,
+    sourceFiles: { t3: t3.files.length, cli: cli.files.length }
+  };
+}
 async function discoverDatabases(homeDir, t3Profile, scope) {
+  if (scope === "t3+cli") return discoverCombined(homeDir, t3Profile);
   const defaultOnly = scope === "default";
   if (t3Profile) {
     if (defaultOnly) throw new Error("Antigravity source selection is ambiguous");
@@ -3836,6 +3930,7 @@ async function readAntigravityUsage({ homeDir, now, sqliteOnly = false, t3Profil
   }
   const { events, unattributedCalls, excludedCalls } = deduplicateCalls(calls, now || /* @__PURE__ */ new Date());
   const coverage = {
+    ...discovery.sourceFiles ? { sourceFiles: discovery.sourceFiles } : {},
     roots,
     sqlite: runtime.mode,
     scope,
@@ -3890,17 +3985,48 @@ ${window}`;
   if (!windows.size || windows.size > 20) return null;
   return { observedAt: observedAt.toISOString(), windows: [...windows.values()] };
 }
-async function readAntigravityQuota(homeDir, t3Profile) {
+function t3QuotaSource(profile) {
+  const regular = "antigravity-oauth-token";
+  const unified = `${regular}-unified`;
+  const session = `${unified}-session`;
+  const unifiedLogin = ["", "1", "true", "on"].includes((process.env.AGY_UNIFIED_LOGIN ?? "").trim().toLowerCase());
+  for (const directory of [
+    path.join(profile, "antigravity-acp"),
+    path.join(profile, "usage-home", ".gemini", "antigravity-cli")
+  ]) {
+    const stat2 = (name2) => lstatSync(path.join(directory, name2), { throwIfNoEntry: false });
+    const useUnified = unifiedLogin && Boolean(stat2(session));
+    const name = useUnified ? unified : regular;
+    const source = stat2(name);
+    if (source?.isFile()) return { directory, name, session: useUnified ? session : null };
+    if (useUnified || source) return null;
+  }
+  return null;
+}
+async function readAntigravityQuota(homeDir, t3Profile, digest) {
   const agy = agyExecutable(homeDir);
   if (!agy) return null;
+  if (!t3Profile) return runQuotaProbe(agy, homeDir);
+  const source = t3QuotaSource(t3AntigravityDirectory(homeDir, t3Profile));
+  if (!source) return null;
+  const usageHome = mkdtempSync(path.join(tmpdir(), "lexmet-agy-usage-"));
+  try {
+    chmodSync(usageHome, 448);
+    const cli = path.join(usageHome, ".gemini", "antigravity-cli");
+    mkdirSync(cli, { recursive: true, mode: 448 });
+    const target = path.join(cli, source.name);
+    copyFileSync(path.join(source.directory, source.name), target, constants.COPYFILE_EXCL);
+    chmodSync(target, 384);
+    if (digest && !matchesLogin(readFileSync(target), digest)) return null;
+    if (source.session) writeFileSync(path.join(cli, source.session), "", { mode: 384, flag: "wx" });
+    return await runQuotaProbe(agy, usageHome, true);
+  } finally {
+    rmSync(usageHome, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+function runQuotaProbe(agy, cwd, isolated = false) {
   let env;
-  if (t3Profile) {
-    const usageHome = path.join(t3AntigravityDirectory(homeDir, t3Profile), "usage-home");
-    try {
-      accessSync(path.join(usageHome, ".gemini"), constants.R_OK);
-    } catch {
-      return null;
-    }
+  if (isolated) {
     env = { ...process.env };
     for (const key of Object.keys(env)) {
       if (/^(?:GEMINI_.*|GOOGLE_API_KEY|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_.*|GOOGLE_GENAI_USE_VERTEXAI|GCLOUD_PROJECT|CLOUDSDK_CORE_PROJECT|AGY_ACP_.*)$/i.test(key)) {
@@ -3908,16 +4034,17 @@ async function readAntigravityQuota(homeDir, t3Profile) {
       }
     }
     Object.assign(env, {
-      HOME: usageHome,
-      USERPROFILE: usageHome,
+      HOME: cwd,
+      USERPROFILE: cwd,
       SSH_CONNECTION: env.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
       AGY_ACP_FORCE_FILE_STORAGE: "1",
       AGY_CLI_DISABLE_AUTO_UPDATE: "true"
     });
   }
   return new Promise((resolve) => {
-    const child = execFile(agy, ["usage", "--json"], {
-      cwd: homeDir,
+    const args = isolated ? ["--log-file", devNull, "usage", "--json"] : ["usage", "--json"];
+    const child = execFile(agy, args, {
+      cwd,
       env,
       encoding: "utf8",
       timeout: 15e3,
@@ -3937,7 +4064,7 @@ async function readAntigravityQuota(homeDir, t3Profile) {
 }
 
 // src/token-usage-collector.mjs
-var VERSION = "0.4.5";
+var VERSION = "0.4.6";
 var PRICING_VERSION = generated_pricing_catalog_default.catalogVersion;
 var STATE_VERSION = 7;
 var PAIR_URL = "https://api.lexmet.com/api/token/v1/devices/pair";
@@ -5765,11 +5892,69 @@ function printAntigravityStatus(status2, { warn = false } = {}) {
     console.warn(ANTIGRAVITY_INCOMPLETE_MESSAGES[status2.state]);
   }
 }
+async function antigravityRequest(config, payload, url = ANTIGRAVITY_UPLOAD_URL) {
+  return fetchJson(url, {
+    method: "POST",
+    headers: { Authorization: "Bearer " + config.deviceToken, "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  }, { timeoutMs: url === HEARTBEAT_URL ? 1e4 : UPLOAD_REQUEST_TIMEOUT_MS, attempts: 1 });
+}
+async function verifyAntigravityLedger(config, records) {
+  const missing = /* @__PURE__ */ new Set();
+  const conflicts = /* @__PURE__ */ new Set();
+  for (let i = 0; i < records.length; i += 500) {
+    const verify = records.slice(i, i + 500).map((e) => ({
+      eventId: e.eventId,
+      digest: createHash2("sha256").update(JSON.stringify([
+        e.startedAt,
+        e.model,
+        e.inputTokens,
+        e.outputTokens,
+        e.cacheReadTokens,
+        e.cacheWriteTokens,
+        e.reasoningTokens,
+        e.totalTokens
+      ])).digest("hex")
+    }));
+    const result = await antigravityRequest(config, { verify });
+    const ids = new Set(verify.map((item) => item.eventId));
+    if (result?.checked !== verify.length || !Array.isArray(result.missing) || !Array.isArray(result.conflicts) || ![...result.missing, ...result.conflicts].every((id) => ids.delete(id))) {
+      throw new Error("Invalid Antigravity ledger receipt.");
+    }
+    for (const id of result.missing) missing.add(id);
+    for (const id of result.conflicts) conflicts.add(id);
+  }
+  return { missing, conflicts };
+}
 async function syncAntigravity(config) {
   const now = /* @__PURE__ */ new Date();
   if (config.antigravity !== true) {
     return { status: antigravityStatus("disabled", now), scannedAt: null, quotaInScope: false };
   }
+  const combined = config.antigravityScope === "t3+cli";
+  const verify = () => verifyCombinedLogin(HOME_DIR, config.antigravityT3Profile, config.antigravityAccountHash);
+  const blocked = (accountCheck2) => ({
+    status: { ...antigravityStatus("partial", now), ...accountCheck2 ? { accountCheck: accountCheck2 } : {} },
+    scannedAt: null,
+    quotaInScope: false
+  });
+  const settings = await antigravityRequest(config, {
+    collectorVersion: VERSION,
+    requestAccountCheck: true
+  }, HEARTBEAT_URL).catch(() => null);
+  if (!asObject(settings)) return blocked();
+  const binding = settings.accountCheck;
+  if (binding != null && (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(binding.bindingId) || !/^[a-f0-9]{64}$/.test(binding.expectedDigest))) return blocked();
+  const checkLogin = () => compareFamilyLogin(HOME_DIR, config.antigravityT3Profile, config.antigravityScope, binding);
+  const first = binding ? await checkLogin() : null;
+  const guardPath = path2.join(DATA_DIR, "antigravity-account-guard.json");
+  const hold = async () => {
+    await replacePrivateJson(guardPath, { deviceId: config.deviceId, paused: true });
+    return blocked({ bindingId: binding.bindingId, state: "mismatch" });
+  };
+  if (first === "mismatch") return hold();
+  const unverified = () => blocked(binding ? { bindingId: binding.bindingId, state: "unavailable" } : null);
+  if (combined && !await verify().then(() => true, () => false)) return unverified();
   let scan;
   try {
     scan = await readAntigravityUsage({
@@ -5779,13 +5964,36 @@ async function syncAntigravity(config) {
       scope: config.antigravityScope
     });
   } catch {
-    return { status: antigravityStatus("partial", now), scannedAt: null, quotaInScope: false };
+    return blocked();
   }
-  const coverageSince = antigravityCoverageStart(now, config.antigravitySince);
+  if (combined && (!scan.complete || !await verify().then(() => true, () => false))) return unverified();
+  const last = binding ? await checkLogin() : null;
+  if (last === "mismatch") return hold();
+  const accountCheck = binding ? {
+    bindingId: binding.bindingId,
+    state: first === "matched" && last === "matched" ? "matched" : "unavailable"
+  } : null;
+  let guard;
+  try {
+    guard = JSON.parse(await readFile(guardPath, "utf8"));
+    if (typeof guard?.deviceId !== "string" || !guard.paused && !Number.isFinite(Date.parse(guard.since))) return blocked();
+  } catch (error) {
+    if (error.code !== "ENOENT") return blocked();
+  }
+  let coverageSince = antigravityCoverageStart(now, config.antigravitySince);
+  if (guard && guard.deviceId === config.deviceId) {
+    if (guard.paused) {
+      if (binding && accountCheck.state !== "matched") return blocked(accountCheck);
+      coverageSince = now.toISOString();
+      await replacePrivateJson(guardPath, { deviceId: config.deviceId, since: coverageSince });
+    } else if (guard.since > coverageSince) coverageSince = guard.since;
+  }
+  const context = { scope: scan.scope, ...accountCheck ? { accountCheck } : {} };
+  let ledger;
   let state = scan.state;
   const profileResolved = state !== "profile_required";
   const coverageMeasured = profileResolved && scan.supportedFiles > 0;
-  const quotaInScope = profileResolved && (Boolean(config.antigravityT3Profile) || scan.scope === "default");
+  const quotaInScope = profileResolved && (!accountCheck || accountCheck.state === "matched") && (Boolean(config.antigravityT3Profile) || scan.scope === "default");
   const scopedRecords = profileResolved ? scan.events.filter(({ startedAt }) => startedAt >= coverageSince) : [];
   let accepted = 0;
   if (scopedRecords.length > 0 || state === "complete") {
@@ -5794,30 +6002,52 @@ async function syncAntigravity(config) {
     const before = samePairing ? asObject(stored.events) || {} : {};
     const observed = {};
     const confirmed = { ...before };
-    const changes = [];
-    for (const record of scopedRecords) {
-      const event = antigravityUploadEvent(record);
-      const digest = createHash2("sha256").update(JSON.stringify(event)).digest("hex");
-      observed[event.eventId] = digest;
-      if (before[event.eventId] !== digest) changes.push(event);
-    }
+    const auditSince = [
+      coverageSince,
+      new Date(now.getTime() - 7 * 864e5).toISOString(),
+      settings.ledgerSince || ""
+    ].sort().at(-1);
+    const recent = settings.ledgerVersion === 1 ? scopedRecords.filter((e) => e.startedAt >= auditSince) : [];
     try {
+      const audit = await verifyAntigravityLedger(config, recent);
+      const changes = [];
+      const repairs = [];
+      for (const record of scopedRecords) {
+        const event = antigravityUploadEvent(record);
+        const digest = createHash2("sha256").update(JSON.stringify(event)).digest("hex");
+        observed[event.eventId] = digest;
+        if (settings.ledgerVersion === 1 && event.startedAt >= auditSince) {
+          if (audit.conflicts.has(event.eventId)) continue;
+          if (!audit.missing.has(event.eventId)) {
+            confirmed[event.eventId] = digest;
+            continue;
+          }
+          if (before[event.eventId]) repairs.push(record);
+        } else if (before[event.eventId] === digest) continue;
+        changes.push(event);
+      }
       for (let index = 0; index < changes.length; index += ANTIGRAVITY_UPLOAD_BATCH_SIZE) {
         const events = changes.slice(index, index + ANTIGRAVITY_UPLOAD_BATCH_SIZE);
-        const data = await fetchJson(ANTIGRAVITY_UPLOAD_URL, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${config.deviceToken}`,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({ events })
-        }, { timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS, attempts: 1 });
+        const data = await antigravityRequest(config, { events, ...context });
         const totalTokens = events.reduce((sum, event) => sum + event.totalTokens, 0);
         if (data?.accepted !== events.length || Object.hasOwn(data, "uniqueResponses") && data.uniqueResponses !== events.length || Object.hasOwn(data, "totalTokens") && data.totalTokens !== totalTokens) {
           throw new Error("Antigravity batch receipt does not match the submitted calls.");
         }
         accepted += data.accepted;
         for (const event of events) confirmed[event.eventId] = observed[event.eventId];
+      }
+      if (settings.ledgerVersion === 1) {
+        const written = recent.filter((record) => audit.missing.has(record.eventId));
+        const after = await verifyAntigravityLedger(config, written);
+        if (after.missing.size) throw new Error("Antigravity ledger readback incomplete.");
+        const conflicts = audit.conflicts.size + after.conflicts.size;
+        if (conflicts) state = "partial";
+        ledger = {
+          since: auditSince,
+          checked: recent.length,
+          repaired: repairs.filter((record) => !after.conflicts.has(record.eventId)).length,
+          conflicts
+        };
       }
     } catch {
       state = "upload_failed";
@@ -5839,12 +6069,25 @@ async function syncAntigravity(config) {
   if (state !== "upload_failed" && (state === "complete" || scopedRecords.length > 0)) {
     addTodayAntigravityUsage(status2, now, scopedRecords);
   }
-  return { status: status2, scannedAt: state === "complete" ? status2.observedAt : null, quotaInScope };
+  if (ledger) status2.ledger = ledger;
+  Object.assign(status2, context);
+  if (combined) status2.sourceFiles = scan.sourceFiles;
+  return {
+    status: status2,
+    scannedAt: state === "complete" ? status2.observedAt : null,
+    quotaInScope,
+    // Keep the challenge in memory only. Re-check after the separate quota probe.
+    confirmQuota: binding && quotaInScope ? checkLogin : null
+  };
 }
 async function runPairedUsage(args) {
   const config = await readJson(CONFIG_PATH, null);
   if (!config?.deviceToken) {
     throw new Error("\u8BBE\u5907\u5C1A\u672A\u914D\u5BF9\uFF0C\u8BF7\u5148\u767B\u5F55\u8BCD\u5143\u7528\u91CF\u5B98\u7F51\u751F\u6210\u914D\u5BF9\u7801");
+  }
+  const pinned = config.antigravityScope === "t3+cli" || Object.hasOwn(config, "antigravityAccountHash");
+  if (pinned && (config.antigravityScope !== "t3+cli" || config.antigravityOnly !== true || config.antigravity !== true || !config.antigravityT3Profile || !config.antigravityAccountHash)) {
+    throw new Error("Incomplete pinned account settings. Upload blocked.");
   }
   const startedAt = (/* @__PURE__ */ new Date()).toISOString();
   let heartbeatAt = null;
@@ -5852,7 +6095,14 @@ async function runPairedUsage(args) {
   const antigravity = await syncAntigravity(config);
   const { status: agyStatus, scannedAt: antigravityScannedAt, quotaInScope } = antigravity;
   printAntigravityStatus(agyStatus, { warn: true });
-  const antigravityQuota = quotaInScope ? await readAntigravityQuota(HOME_DIR, config.antigravityT3Profile).catch(() => null) : null;
+  let antigravityQuota = quotaInScope ? await readAntigravityQuota(HOME_DIR, config.antigravityT3Profile, config.antigravityAccountHash).catch(() => null) : null;
+  if (antigravityQuota && antigravity.confirmQuota && await antigravity.confirmQuota() !== "matched") {
+    antigravityQuota = null;
+  }
+  if (pinned && quotaInScope) {
+    await verifyCombinedLogin(HOME_DIR, config.antigravityT3Profile, config.antigravityAccountHash);
+    if (!antigravityQuota) throw new Error("Verified Google quota unavailable. Heartbeat blocked.");
+  }
   try {
     const heartbeat = await sendHeartbeat(config, { antigravityStatus: agyStatus, antigravityScannedAt, antigravityQuota });
     heartbeatAt = heartbeat?.lastSeenAt || (/* @__PURE__ */ new Date()).toISOString();
@@ -5901,10 +6151,11 @@ async function runPairedUsage(args) {
     scannedChanges: scan?.events.length ?? 0,
     accepted,
     deleted,
-    antigravity: { ...agyStatus, scannedAt: antigravityScannedAt }
+    antigravity: { ...agyStatus, scannedAt: antigravityScannedAt },
+    ...pinned ? { antigravityQuota } : {}
   });
   if (usageError) process.exitCode = 1;
-  else if (args.includes("--verify-install") && !ok) process.exitCode = 2;
+  else if ((pinned || args.includes("--verify-install")) && !ok) process.exitCode = 2;
 }
 async function previewRegularUsage() {
   const scan = await scanUsage({ ignoreState: true });

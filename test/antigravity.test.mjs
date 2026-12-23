@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { devNull, tmpdir } from "node:os";
@@ -305,6 +306,15 @@ globalThis.fetch = async (url, request) => {
       request.headers.Authorization === "Bearer test-fixture-token";
     return Response.json({ok:true,data:{deviceToken:"test-fixture-token",sameAccount}});
   }
+  if (url.endsWith("/devices/heartbeat") && body.requestAccountCheck) {
+    return Response.json({ok:true,data:JSON.parse(process.env.AGY_CHECK || "{}")});
+  }
+  if (url.endsWith("/antigravity/events") && body.verify) {
+    const ids = body.verify.map(e => e.eventId);
+    return Response.json({ok:true,data:{checked:ids.length,
+      missing: !calls && process.env.AGY_MISSING ? ids : [],
+      conflicts: process.env.AGY_CONFLICT ? ids : []}});
+  }
   if (url.endsWith("/antigravity/events")) {
     calls += 1;
     if (calls === Number(process.env.AGY_FAIL_BATCH)) return Response.json({ok:false,message:"fixture temporary failure"},{status:503});
@@ -345,11 +355,16 @@ function fixtureCommand(home, ...args) {
   return fixtureRun(home, args);
 }
 
-async function requestLog(home) {
+async function requestLog(home, includePreflight = false) {
   const file = path.join(home, "requests.jsonl");
   const requests = (await readFile(file, "utf8")).trim().split("\n").filter(Boolean).map(JSON.parse);
   await writeFile(file, "");
-  return requests;
+  const preflight = requests.filter(({ body }) => body.requestAccountCheck);
+  for (const request of preflight) {
+    assert.match(request.url, /\/devices\/heartbeat$/);
+    assert.deepEqual(Object.keys(request.body).sort(), ["collectorVersion", "requestAccountCheck"]);
+  }
+  return includePreflight ? requests : requests.filter(({ body }) => !body.requestAccountCheck);
 }
 
 test("opt-in is paired locally and coverage is sent only after all upload acknowledgements", {
@@ -366,7 +381,7 @@ test("opt-in is paired locally and coverage is sent only after all upload acknow
   const disabled = await requestLog(home);
   assert.equal(disabled.some(({ url }) => url.endsWith("/antigravity/events")), false);
   const disabledHeartbeat = disabled.find(({ url }) => url.endsWith("/heartbeat")).body;
-  assert.equal(disabledHeartbeat.collectorVersion, "0.4.5");
+  assert.equal(disabledHeartbeat.collectorVersion, "0.4.6");
   assert.equal(disabledHeartbeat.antigravityStatus.state, "disabled");
   assert.equal(disabledHeartbeat.antigravityScannedAt, undefined);
 
@@ -614,4 +629,54 @@ test("a normal usage reconcile failure preserves successful Antigravity status a
   assert.equal(local.ok, false);
   assert.equal(local.antigravity.state, "complete");
   assert.match(local.usageError, /HTTP 503/);
+});
+
+test("family checks a selected login, repairs lost ACKs, flags conflicts and isolates an account switch", {
+  skip: !sqlite,
+}, async (t) => {
+  const home = await fixtureHome(t);
+  const at = new Date(Date.now() - 1000).toISOString();
+  await database(home, "antigravity-cli", "login.db", {
+    generationRows: [[1, generation(usage({ response: "login-check" }), { at })]],
+  });
+  const file = path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+  const login = (email) => writeFile(file, JSON.stringify({ id_token_email: email, other: "private-material" }));
+  const bindingId = "816ad0a0-bd95-4909-8722-117075884db4";
+  const expectedDigest = createHash("sha256").update(bindingId + "\nalpha@example.com").digest("hex");
+  const AGY_CHECK = JSON.stringify({ ledgerVersion: 1, accountCheck: { bindingId, expectedDigest } });
+  const run = async (env = {}) => {
+    fixtureRun(home, ["run", "--once"], { env: { AGY_CHECK, ...env } });
+    const messages = await requestLog(home, true);
+    assert.equal(messages[0].body.requestAccountCheck, true);
+    assert.doesNotMatch(JSON.stringify(messages), /@example|private-material|expectedDigest|oauth-token/);
+    const heartbeat = messages.find((message) => message.body.antigravityStatus).body;
+    return { status: heartbeat.antigravityStatus, heartbeat,
+      batches: messages.filter(({ body }) => body.events), checks: messages.filter(({ body }) => body.verify) };
+  };
+  fixtureCommand(home, "pair", "--code", "TEST-CODE", "--antigravity-only");
+  await requestLog(home);
+  await login(" Alpha@example.com ");
+  const first = await run({ AGY_MISSING: "1" });
+  assert.equal(first.status.accountCheck.state, "matched");
+  assert.equal(first.batches[0].body.accountCheck.state, "matched");
+  assert.equal(first.checks.length, 2);
+  assert.equal(first.status.ledger.repaired, 0);
+  assert.equal((await run({ AGY_MISSING: "1" })).status.ledger.repaired, 1);
+  const conflict = await run({ AGY_CONFLICT: "1" });
+  assert.equal(conflict.status.state, "partial");
+  assert.equal(conflict.status.ledger.conflicts, 1);
+  assert.equal(conflict.batches.length, 0);
+  assert.equal(conflict.heartbeat.antigravityScannedAt, undefined);
+  await rm(file);
+  assert.equal((await run()).status.accountCheck.state, "unavailable");
+  await login("other@example.com");
+  const mismatch = await run({ AGY_MISSING: "1" });
+  assert.equal(mismatch.batches.length + mismatch.checks.length, 0);
+  assert.equal(mismatch.status.accountCheck.state, "mismatch");
+  assert.equal(mismatch.heartbeat.antigravityQuota, undefined);
+  await login("alpha@example.com");
+  const returned = await run({ AGY_MISSING: "1" });
+  assert.ok(returned.status.coverageSince > at);
+  assert.equal(returned.batches.length, 0);
+  assert.equal((await run()).status.coverageSince, returned.status.coverageSince);
 });

@@ -386,3 +386,25 @@ test("relocated standard and T3 storage symlinks enforce cross-instance isolatio
   assert.equal(unmounted.failedFiles, 1);
   assert.deepEqual(unmounted.events, []);
 });
+
+test("explicit combined mode excludes desktop, backups and other profiles and de-duplicates mirrors", async t => {
+  if (!hasSQLite) return t.skip("SQLite unavailable");
+  const homeDir = await fixtureHome(t);
+  const profile = t3Root(homeDir, firstProfile);
+  const cliRoot = standardRoot(homeDir, "antigravity-cli");
+  const options = { homeDir, now, scope: "t3+cli", t3Profile: firstProfile };
+  await createDatabase(profile, "first.db", sessionSql("shared"));
+  await assert.rejects(readAntigravityUsage(options), /Both Antigravity/);
+  await createDatabase(cliRoot, "copy.db", sessionSql("shared"));
+  await createDatabase(cliRoot, "second.db", sessionSql("unique"));
+  await createDatabase(t3Root(homeDir, secondProfile), "other.db", sessionSql("other"));
+  await createDatabase(standardRoot(homeDir, "antigravity"), "desktop.db", sessionSql("desktop"));
+  await createDatabase(standardRoot(homeDir, "antigravity-backup"), "backup.db", sessionSql("backup"));
+  const scan = await readAntigravityUsage(options);
+  assert.deepEqual(scan.sourceFiles, { t3: 1, cli: 2 });
+  assert.equal(scan.state, "complete");
+  assert.equal(scan.events.length, 2);
+  await assert.rejects(readAntigravityUsage({ ...options, t3Profile: null }));
+  await symlink(path.join(profile, "first.db"), path.join(cliRoot, "foreign.db"));
+  await assert.rejects(readAntigravityUsage(options), /Both Antigravity/);
+});

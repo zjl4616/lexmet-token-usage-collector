@@ -1,10 +1,12 @@
 // The on-disk field layout is documented by ccusage (MIT, copyright 2025 ryoppippi).
 // https://github.com/ccusage/ccusage/tree/main/rust/adapters/antigravity/src/parser
-import { accessSync, constants } from "node:fs";
+import {
+  accessSync, chmodSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
+} from "node:fs";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { devNull } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 
 export const ANTIGRAVITY_SOURCE = "Antigravity";
@@ -762,7 +764,98 @@ export async function listAntigravityT3Profiles(homeDir) {
   return profiles.map(({ id }) => id);
 }
 
+// Only inspect the selected source following explicit family-account consent.
+// Return a comparison, never login material. A mixed desktop/CLI inventory or
+// a system-keyring login without a selected file is not evidence of a match.
+export async function compareFamilyLogin(homeDir, selected, scope, binding) {
+  try {
+    let profileId = selected;
+    let source;
+    if (!profileId && scope !== "default") {
+      const selection = await antigravitySourceSelection(homeDir);
+      if (selection?.required) return "unavailable";
+      if (!selection?.hasDefault && selection?.profiles?.length === 1) profileId = selection.profiles[0];
+    }
+    if (profileId) {
+      source = t3QuotaSource(t3AntigravityDirectory(homeDir, profileId));
+    } else {
+      const active = [];
+      for (const [, base, storage] of standardStoragePaths(homeDir)) {
+        const directory = path.join(base, storage);
+        if (lstatSync(path.join(directory, "conversations"), { throwIfNoEntry: false })) active.push(directory);
+      }
+      if (active.length !== 1) return "unavailable";
+      const directory = active[0];
+      if (await realpath(directory) !== path.join(await realpath(homeDir), path.relative(homeDir, directory)) ||
+          lstatSync(path.join(homeDir, ".gemini", "antigravity-unified-session"), { throwIfNoEntry: false })) return "unavailable";
+      const name = "antigravity-oauth-token";
+      if ([name + "-unified", name + "-unified-session"].some((file) =>
+        lstatSync(path.join(directory, file), { throwIfNoEntry: false }))) return "unavailable";
+      source = { directory, name };
+    }
+    if (!source) return "unavailable";
+    const file = path.join(source.directory, source.name);
+    const stat = await lstat(file);
+    if (!stat.isFile() || stat.size > 65536) return "unavailable";
+    const email = JSON.parse(readFileSync(file, "utf8")).id_token_email;
+    if (typeof email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(email.trim())) return "unavailable";
+    const value = createHash("sha256").update(binding.bindingId + "\n" + email.trim().toLowerCase()).digest("hex");
+    return value === binding.expectedDigest ? "matched" : "mismatch";
+  } catch {
+    return "unavailable";
+  }
+}
+
+function matchesLogin(bytes, digest) {
+  const email = JSON.parse(bytes.toString("utf8")).id_token_email;
+  return typeof email === "string" && email.trim().length > 0 &&
+    createHash("sha256").update(email.trim().toLowerCase()).digest("hex") === digest;
+}
+
+// Opt-in Linux mode. Do not fall back to desktop, another profile, or an
+// unverified CLI session when the selected logins no longer agree.
+export async function verifyCombinedLogin(homeDir, profileId, digest) {
+  const rejected = new Error("Antigravity account or source verification failed. Upload blocked.");
+  try {
+    if (!PROFILE_ID.test(digest || "")) throw rejected;
+    const profile = path.join(t3AntigravityDirectory(homeDir, profileId), "antigravity-acp");
+    const cli = path.join(homeDir, ".gemini", "antigravity-cli");
+    const marker = path.join(homeDir, ".gemini", "antigravity-unified-session");
+    const token = path.join(profile, "antigravity-oauth-token");
+    if (await realpath(profile) !== profile || await realpath(cli) !== cli ||
+        !(await lstat(marker)).isFile() || !(await lstat(token)).isFile() ||
+        t3QuotaSource(path.dirname(profile))?.name !== "antigravity-oauth-token" ||
+        !matchesLogin(readFileSync(token), digest)) throw rejected;
+    for (const name of ["antigravity-oauth-token", "antigravity-oauth-token-unified"]) {
+      if (lstatSync(path.join(cli, name), { throwIfNoEntry: false })) throw rejected;
+    }
+    const result = spawnSync("/usr/bin/secret-tool",
+      ["lookup", "service", "gemini", "username", "antigravity-unified"],
+      { timeout: 5000, maxBuffer: 65536, stdio: ["ignore", "pipe", "ignore"] });
+    if (result.status !== 0 || !matchesLogin(result.stdout, digest)) throw rejected;
+  } catch {
+    throw rejected;
+  }
+}
+
+async function discoverCombined(homeDir, profileId) {
+  const profile = t3AntigravityDirectory(homeDir, profileId);
+  const [t3, cli] = await Promise.all([
+    inspectConversations(profile, "antigravity-acp"),
+    inspectConversations(path.join(homeDir, ".gemini"), "antigravity-cli"),
+  ]);
+  if (!t3.files.length || !cli.files.length || t3.errors || cli.errors) {
+    throw new Error("Both Antigravity sources must be readable.");
+  }
+  return {
+    roots: { t3: true, cli: true }, files: [...new Set([...t3.files, ...cli.files])],
+    unsupported: [...t3.unsupported, ...cli.unsupported], errors: 0, scope: "t3+cli",
+    t3Candidates: 1, profileRequired: false, sourceFiles: { t3: t3.files.length, cli: cli.files.length },
+  };
+}
+
 async function discoverDatabases(homeDir, t3Profile, scope) {
+  if (scope === "t3+cli") return discoverCombined(homeDir, t3Profile);
   const defaultOnly = scope === "default";
   if (t3Profile) {
     if (defaultOnly) throw new Error("Antigravity source selection is ambiguous");
@@ -880,6 +973,7 @@ export async function readAntigravityUsage({ homeDir, now, sqliteOnly = false, t
   }
   const { events, unattributedCalls, excludedCalls } = deduplicateCalls(calls, now || new Date());
   const coverage = {
+    ...(discovery.sourceFiles ? { sourceFiles: discovery.sourceFiles } : {}),
     roots, sqlite: runtime.mode, scope, files: files.length, supportedFiles, failedFiles,
     unsupportedFiles, unsupportedSessions: unsupported.filter((filePath) =>
       !LEGACY_CONVERSATION_FILE.test(filePath) ||
@@ -935,19 +1029,53 @@ export function parseAntigravityQuota(value, observedAt = new Date()) {
   return { observedAt: observedAt.toISOString(), windows: [...windows.values()] };
 }
 
-export async function readAntigravityQuota(homeDir, t3Profile) {
+function t3QuotaSource(profile) {
+  const regular = "antigravity-oauth-token";
+  const unified = `${regular}-unified`;
+  const session = `${unified}-session`;
+  const unifiedLogin = ["", "1", "true", "on"].includes((process.env.AGY_UNIFIED_LOGIN ?? "").trim().toLowerCase());
+  // T3 may relocate the ACP directory. Only copy a regular file from the selected profile.
+  for (const directory of [
+    path.join(profile, "antigravity-acp"),
+    path.join(profile, "usage-home", ".gemini", "antigravity-cli"),
+  ]) {
+    const stat = (name) => lstatSync(path.join(directory, name), { throwIfNoEntry: false });
+    const useUnified = unifiedLogin && Boolean(stat(session));
+    const name = useUnified ? unified : regular;
+    const source = stat(name);
+    if (source?.isFile()) return { directory, name, session: useUnified ? session : null };
+    // Never substitute a different login for a selected but incomplete session.
+    if (useUnified || source) return null;
+  }
+  return null;
+}
+
+export async function readAntigravityQuota(homeDir, t3Profile, digest) {
   const agy = agyExecutable(homeDir);
   if (!agy) return null;
+  if (!t3Profile) return runQuotaProbe(agy, homeDir);
+  const source = t3QuotaSource(t3AntigravityDirectory(homeDir, t3Profile));
+  if (!source) return null;
+  const usageHome = mkdtempSync(path.join(tmpdir(), "lexmet-agy-usage-"));
+  try {
+    chmodSync(usageHome, 0o700);
+    const cli = path.join(usageHome, ".gemini", "antigravity-cli");
+    mkdirSync(cli, { recursive: true, mode: 0o700 });
+    const target = path.join(cli, source.name);
+    copyFileSync(path.join(source.directory, source.name), target, constants.COPYFILE_EXCL);
+    chmodSync(target, 0o600);
+    if (digest && !matchesLogin(readFileSync(target), digest)) return null;
+    if (source.session) writeFileSync(path.join(cli, source.session), "", { mode: 0o600, flag: "wx" });
+    // Await child exit before destroying the isolated home, including on timeout.
+    return await runQuotaProbe(agy, usageHome, true);
+  } finally {
+    rmSync(usageHome, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+function runQuotaProbe(agy, cwd, isolated = false) {
   let env;
-  if (t3Profile) {
-    // Use the existing isolated CLI home that T3 itself uses for agy usage.
-    // https://github.com/pingdotgg/t3code/blob/main/apps/server/src/provider/antigravityAuthSupport.ts
-    const usageHome = path.join(t3AntigravityDirectory(homeDir, t3Profile), "usage-home");
-    try {
-      accessSync(path.join(usageHome, ".gemini"), constants.R_OK);
-    } catch {
-      return null;
-    }
+  if (isolated) {
     env = { ...process.env };
     for (const key of Object.keys(env)) {
       if (/^(?:GEMINI_.*|GOOGLE_API_KEY|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_.*|GOOGLE_GENAI_USE_VERTEXAI|GCLOUD_PROJECT|CLOUDSDK_CORE_PROJECT|AGY_ACP_.*)$/i.test(key)) {
@@ -955,16 +1083,17 @@ export async function readAntigravityQuota(homeDir, t3Profile) {
       }
     }
     Object.assign(env, {
-      HOME: usageHome,
-      USERPROFILE: usageHome,
+      HOME: cwd,
+      USERPROFILE: cwd,
       SSH_CONNECTION: env.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
       AGY_ACP_FORCE_FILE_STORAGE: "1",
       AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     });
   }
   return new Promise((resolve) => {
-    const child = execFile(agy, ["usage", "--json"], {
-      cwd: homeDir, env,
+    const args = isolated ? ["--log-file", devNull, "usage", "--json"] : ["usage", "--json"];
+    const child = execFile(agy, args, {
+      cwd, env,
       encoding: "utf8",
       timeout: 15_000,
       killSignal: "SIGKILL",

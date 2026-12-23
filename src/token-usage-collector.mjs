@@ -24,14 +24,16 @@ import {
   ANTIGRAVITY_RETENTION_DAYS,
   ANTIGRAVITY_SOURCE,
   antigravityDoctor,
+  compareFamilyLogin,
   antigravitySourceSelection,
   antigravitySqliteRuntime,
   listAntigravityT3Profiles,
   readAntigravityQuota,
   readAntigravityUsage,
+  verifyCombinedLogin,
 } from "./antigravity.mjs";
 
-const VERSION = "0.4.5";
+const VERSION = "0.4.6";
 export const PRICING_VERSION = pricingCatalog.catalogVersion;
 const STATE_VERSION = 7;
 const PAIR_URL =
@@ -2229,24 +2231,104 @@ function printAntigravityStatus(status, { warn = false } = {}) {
   }
 }
 
+async function antigravityRequest(config, payload, url = ANTIGRAVITY_UPLOAD_URL) {
+  return fetchJson(url, {
+    method: "POST",
+    headers: { Authorization: "Bearer " + config.deviceToken, "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }, { timeoutMs: url === HEARTBEAT_URL ? 10_000 : UPLOAD_REQUEST_TIMEOUT_MS, attempts: 1 });
+}
+
+// Compare each response in the weekly window, including entries in the local ACK cache.
+// A different value is not an instruction to overwrite the other device's record.
+async function verifyAntigravityLedger(config, records) {
+  const missing = new Set();
+  const conflicts = new Set();
+  for (let i = 0; i < records.length; i += 500) {
+    const verify = records.slice(i, i + 500).map((e) => ({
+      eventId: e.eventId, digest: createHash("sha256").update(JSON.stringify([
+        e.startedAt, e.model, e.inputTokens, e.outputTokens, e.cacheReadTokens, e.cacheWriteTokens,
+        e.reasoningTokens, e.totalTokens,
+      ])).digest("hex"),
+    }));
+    const result = await antigravityRequest(config, { verify });
+    const ids = new Set(verify.map((item) => item.eventId));
+    if (result?.checked !== verify.length || !Array.isArray(result.missing) || !Array.isArray(result.conflicts) ||
+        ![...result.missing, ...result.conflicts].every((id) => ids.delete(id))) {
+      throw new Error("Invalid Antigravity ledger receipt.");
+    }
+    for (const id of result.missing) missing.add(id);
+    for (const id of result.conflicts) conflicts.add(id);
+  }
+  return { missing, conflicts };
+}
+
 async function syncAntigravity(config) {
   const now = new Date();
   if (config.antigravity !== true) {
     return { status: antigravityStatus("disabled", now), scannedAt: null, quotaInScope: false };
   }
+  const combined = config.antigravityScope === "t3+cli";
+  const verify = () => verifyCombinedLogin(HOME_DIR, config.antigravityT3Profile, config.antigravityAccountHash);
+  const blocked = (accountCheck) => ({
+    status: { ...antigravityStatus("partial", now), ...(accountCheck ? { accountCheck } : {}) },
+    scannedAt: null, quotaInScope: false,
+  });
+  const settings = await antigravityRequest(config, {
+    collectorVersion: VERSION, requestAccountCheck: true,
+  }, HEARTBEAT_URL).catch(() => null);
+  if (!asObject(settings)) return blocked();
+  const binding = settings.accountCheck;
+  if (binding != null && (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(binding.bindingId) ||
+      !/^[a-f0-9]{64}$/.test(binding.expectedDigest))) return blocked();
+  const checkLogin = () => compareFamilyLogin(HOME_DIR, config.antigravityT3Profile, config.antigravityScope, binding);
+  const first = binding ? await checkLogin() : null;
+  const guardPath = path.join(DATA_DIR, "antigravity-account-guard.json");
+  const hold = async () => {
+    await replacePrivateJson(guardPath, { deviceId: config.deviceId, paused: true });
+    return blocked({ bindingId: binding.bindingId, state: "mismatch" });
+  };
+  if (first === "mismatch") return hold();
+  const unverified = () => blocked(binding ? { bindingId: binding.bindingId, state: "unavailable" } : null);
+  if (combined && !await verify().then(() => true, () => false)) return unverified();
   let scan;
   try {
     scan = await readAntigravityUsage({
       homeDir: HOME_DIR, now, t3Profile: config.antigravityT3Profile, scope: config.antigravityScope,
     });
   } catch {
-    return { status: antigravityStatus("partial", now), scannedAt: null, quotaInScope: false };
+    return blocked();
   }
-  const coverageSince = antigravityCoverageStart(now, config.antigravitySince);
+  if (combined && (!scan.complete || !await verify().then(() => true, () => false))) return unverified();
+  const last = binding ? await checkLogin() : null;
+  if (last === "mismatch") return hold();
+  const accountCheck = binding ? {
+    bindingId: binding.bindingId, state: first === "matched" && last === "matched" ? "matched" : "unavailable",
+  } : null;
+  // After a known mismatch, keep the ambiguous interval out of future backfills,
+  // even on restart. Report the shortened coverage; never delete cloud history.
+  let guard;
+  try {
+    guard = JSON.parse(await readFile(guardPath, "utf8"));
+    if (typeof guard?.deviceId !== "string" || (!guard.paused && !Number.isFinite(Date.parse(guard.since)))) return blocked();
+  } catch (error) {
+    if (error.code !== "ENOENT") return blocked();
+  }
+  let coverageSince = antigravityCoverageStart(now, config.antigravitySince);
+  if (guard && guard.deviceId === config.deviceId) {
+    if (guard.paused) {
+      if (binding && accountCheck.state !== "matched") return blocked(accountCheck);
+      coverageSince = now.toISOString();
+      await replacePrivateJson(guardPath, { deviceId: config.deviceId, since: coverageSince });
+    } else if (guard.since > coverageSince) coverageSince = guard.since;
+  }
+  const context = { scope: scan.scope, ...(accountCheck ? { accountCheck } : {}) };
+  let ledger;
   let state = scan.state;
   const profileResolved = state !== "profile_required";
   const coverageMeasured = profileResolved && scan.supportedFiles > 0;
-  const quotaInScope = profileResolved && (Boolean(config.antigravityT3Profile) || scan.scope === "default");
+  const quotaInScope = profileResolved && (!accountCheck || accountCheck.state === "matched") &&
+    (Boolean(config.antigravityT3Profile) || scan.scope === "default");
   const scopedRecords = profileResolved ? scan.events.filter(({ startedAt }) => startedAt >= coverageSince) : [];
   let accepted = 0;
   if (scopedRecords.length > 0 || state === "complete") {
@@ -2255,24 +2337,30 @@ async function syncAntigravity(config) {
     const before = samePairing ? asObject(stored.events) || {} : {};
     const observed = {};
     const confirmed = { ...before };
-    const changes = [];
-    for (const record of scopedRecords) {
-      const event = antigravityUploadEvent(record);
-      const digest = createHash("sha256").update(JSON.stringify(event)).digest("hex");
-      observed[event.eventId] = digest;
-      if (before[event.eventId] !== digest) changes.push(event);
-    }
+    const auditSince = [coverageSince, new Date(now.getTime() - 7 * 86_400_000).toISOString(),
+      settings.ledgerSince || ""].sort().at(-1);
+    const recent = settings.ledgerVersion === 1 ? scopedRecords.filter((e) => e.startedAt >= auditSince) : [];
     try {
+      const audit = await verifyAntigravityLedger(config, recent);
+      const changes = [];
+      const repairs = [];
+      for (const record of scopedRecords) {
+        const event = antigravityUploadEvent(record);
+        const digest = createHash("sha256").update(JSON.stringify(event)).digest("hex");
+        observed[event.eventId] = digest;
+        if (settings.ledgerVersion === 1 && event.startedAt >= auditSince) {
+          if (audit.conflicts.has(event.eventId)) continue;
+          if (!audit.missing.has(event.eventId)) {
+            confirmed[event.eventId] = digest;
+            continue;
+          }
+          if (before[event.eventId]) repairs.push(record);
+        } else if (before[event.eventId] === digest) continue;
+        changes.push(event);
+      }
       for (let index = 0; index < changes.length; index += ANTIGRAVITY_UPLOAD_BATCH_SIZE) {
         const events = changes.slice(index, index + ANTIGRAVITY_UPLOAD_BATCH_SIZE);
-        const data = await fetchJson(ANTIGRAVITY_UPLOAD_URL, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${config.deviceToken}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ events }),
-        }, { timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS, attempts: 1 });
+        const data = await antigravityRequest(config, { events, ...context });
         const totalTokens = events.reduce((sum, event) => sum + event.totalTokens, 0);
         if (data?.accepted !== events.length ||
             (Object.hasOwn(data, "uniqueResponses") && data.uniqueResponses !== events.length) ||
@@ -2281,6 +2369,15 @@ async function syncAntigravity(config) {
         }
         accepted += data.accepted;
         for (const event of events) confirmed[event.eventId] = observed[event.eventId];
+      }
+      if (settings.ledgerVersion === 1) {
+        const written = recent.filter((record) => audit.missing.has(record.eventId));
+        const after = await verifyAntigravityLedger(config, written);
+        if (after.missing.size) throw new Error("Antigravity ledger readback incomplete.");
+        const conflicts = audit.conflicts.size + after.conflicts.size;
+        if (conflicts) state = "partial";
+        ledger = { since: auditSince, checked: recent.length,
+          repaired: repairs.filter((record) => !after.conflicts.has(record.eventId)).length, conflicts };
       }
     } catch {
       state = "upload_failed";
@@ -2301,7 +2398,14 @@ async function syncAntigravity(config) {
   if (state !== "upload_failed" && (state === "complete" || scopedRecords.length > 0)) {
     addTodayAntigravityUsage(status, now, scopedRecords);
   }
-  return { status, scannedAt: state === "complete" ? status.observedAt : null, quotaInScope };
+  if (ledger) status.ledger = ledger;
+  Object.assign(status, context);
+  if (combined) status.sourceFiles = scan.sourceFiles;
+  return {
+    status, scannedAt: state === "complete" ? status.observedAt : null, quotaInScope,
+    // Keep the challenge in memory only. Re-check after the separate quota probe.
+    confirmQuota: binding && quotaInScope ? checkLogin : null,
+  };
 }
 
 async function runPairedUsage(args) {
@@ -2309,15 +2413,27 @@ async function runPairedUsage(args) {
   if (!config?.deviceToken) {
     throw new Error("设备尚未配对，请先登录词元用量官网生成配对码");
   }
+  const pinned = config.antigravityScope === "t3+cli" || Object.hasOwn(config, "antigravityAccountHash");
+  if (pinned && (config.antigravityScope !== "t3+cli" || config.antigravityOnly !== true ||
+      config.antigravity !== true || !config.antigravityT3Profile || !config.antigravityAccountHash)) {
+    throw new Error("Incomplete pinned account settings. Upload blocked.");
+  }
   const startedAt = new Date().toISOString();
   let heartbeatAt = null;
   let heartbeatError = null;
   const antigravity = await syncAntigravity(config);
   const { status: agyStatus, scannedAt: antigravityScannedAt, quotaInScope } = antigravity;
   printAntigravityStatus(agyStatus, { warn: true });
-  const antigravityQuota = quotaInScope
-    ? await readAntigravityQuota(HOME_DIR, config.antigravityT3Profile).catch(() => null)
+  let antigravityQuota = quotaInScope
+    ? await readAntigravityQuota(HOME_DIR, config.antigravityT3Profile, config.antigravityAccountHash).catch(() => null)
     : null;
+  if (antigravityQuota && antigravity.confirmQuota && await antigravity.confirmQuota() !== "matched") {
+    antigravityQuota = null;
+  }
+  if (pinned && quotaInScope) {
+    await verifyCombinedLogin(HOME_DIR, config.antigravityT3Profile, config.antigravityAccountHash);
+    if (!antigravityQuota) throw new Error("Verified Google quota unavailable. Heartbeat blocked.");
+  }
   try {
     const heartbeat = await sendHeartbeat(config, { antigravityStatus: agyStatus, antigravityScannedAt, antigravityQuota });
     heartbeatAt = heartbeat?.lastSeenAt || new Date().toISOString();
@@ -2369,9 +2485,10 @@ async function runPairedUsage(args) {
     accepted,
     deleted,
     antigravity: { ...agyStatus, scannedAt: antigravityScannedAt },
+    ...(pinned ? { antigravityQuota } : {}),
   });
   if (usageError) process.exitCode = 1;
-  else if (args.includes("--verify-install") && !ok) process.exitCode = 2;
+  else if ((pinned || args.includes("--verify-install")) && !ok) process.exitCode = 2;
 }
 
 async function previewRegularUsage() {

@@ -4,7 +4,11 @@
 
 采集器扫描 Codex 活跃/归档会话、Claude Code 的 JSONL 日志与 Hermes 结构化调用日志（`state.db` 仅作轮转补充）。流式解析器只保留允许的 Token、模型、时间、会话关系和任务边界字段；未知正文不会写入状态文件或上传。
 
-启用 Antigravity 后，采集器通过 Node.js `node:sqlite` 或本机 `sqlite3`（只读模式、`query_only=ON`、`trusted_schema=OFF`）读取选定桌面端/CLI 或单个 T3 实例对话库中的模型、起止时间与 Token 计数，不读取对话正文，仅允许已隔离的顶层存储目录迁移软链接，不跟随 `conversations` 内部或跨实例符号链接。本机已登录支持 `agy usage --json` 的 CLI 时，随心跳上报官方返回的额度分组、窗口、剩余比例与重置时间，不读取或上传 Google 登录凭据。
+启用 Antigravity 后，采集器通过 Node.js `node:sqlite` 或本机 `sqlite3`（只读模式、`query_only=ON`、`trusted_schema=OFF`）读取选定桌面端/CLI 或单个 T3 实例对话库中的模型、起止时间与 Token 计数，不读取对话正文，仅允许已隔离的顶层存储目录迁移软链接，不跟随 `conversations` 内部或跨实例符号链接。本机已登录支持 `agy usage --json` 的 CLI 时，随心跳上报官方返回的额度分组、窗口、剩余比例与重置时间，不向 LexMet 上传 Google 登录凭据。
+
+在家庭页由本人登记并同意共享的邮箱对本组成员显示。启用家庭邮箱核对后，采集器在本地将所选来源的 id_token_email 与服务端下发的绑定摘要比对，仅上报随机绑定标识和核对结果。无法识别的来源显示待确认。检测到账号不符会暂停同步，在 antigravity-account-guard.json 记录设备标识和暂停状态或恢复时间，避免换号区间混入回补。
+
+选定 T3 实例查询额度时，采集器会将所选实例的登录文件复制至隔离的临时目录供官方 CLI 查询，结束后清理。显式配置的 Linux 双来源模式还会通过本机密钥环核对 CLI 的统一登录。不会将这些文件、Google 凭据或从中读取的邮箱发给 LexMet。
 
 采集器为查找并打开日志，可以在进程内短暂持有完整文件路径。状态文件只保存来源标识和相对路径的 SHA-256（以及 Antigravity 同步响应哈希指纹），不保存或上传完整路径。
 
@@ -22,7 +26,7 @@
 
 ## 设备心跳
 
-每次后台检查发送一次设备心跳。Bearer 凭据仍仅为本服务的 `deviceToken`，请求体包含 `collectorVersion` 及（启用 Antigravity 时）`antigravityStatus`（扫描覆盖计数、最近状态与当日汇总数）、`antigravityScannedAt` 与公开 `antigravityQuota` 窗口；不包含提示词、项目、路径或日志内容。
+启用 Antigravity 时，通过心跳接口预检账号绑定与对账范围，完成后发送设备心跳。家庭组对账通过原有用量接口发送响应标识与时间、模型、计数的 SHA-256 摘要，每批最多 500 条。心跳包含对账结果、来源类别和可选的账号核对结果。Bearer 凭据仍仅为本服务的 `deviceToken`，请求体包含 `collectorVersion` 及（启用 Antigravity 时）`antigravityStatus`（扫描覆盖计数、最近状态与当日汇总数）、`antigravityScannedAt` 与公开 `antigravityQuota` 窗口；不包含提示词、项目、路径或日志内容。
 
 ## 用量事件
 
