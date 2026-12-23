@@ -1,8 +1,10 @@
+import { verifyRelease } from "../src/auto-update.mjs";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 const RELEASE_BASE = "https://www.lexmet.com/collector";
 const FILES = [
+  "update.json",
   "install.sh",
   "install.ps1",
   "repair-antigravity.cmd",
@@ -36,6 +38,10 @@ const online = new Map();
 for (const fileName of FILES) {
   online.set(fileName, await downloadExact(fileName));
 }
+
+const manifest = JSON.parse(online.get("update.json").toString("utf8"));
+verifyRelease(manifest, online.get("token-usage-collector.mjs"));
+if (manifest.version !== "0.4.7") throw new Error("Unexpected signed version");
 
 const bundled = await readFile("dist/token-usage-collector.mjs");
 const committedBundle = await readFile("release/token-usage-collector.mjs");
@@ -77,7 +83,8 @@ if (!windowsRepair.every((byte) => byte < 128)) {
 console.log(
   JSON.stringify(
     {
-      collectorVersion: "0.4.6",
+      collectorVersion: manifest.version,
+      releaseSignatureVerified: true,
       sourceBuildSha256: bundleDigest,
       onlineCollectorSha256: publishedDigest,
       installerSha256: {

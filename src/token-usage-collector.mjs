@@ -19,6 +19,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { JSONParser, TokenType } from "@streamparser/json";
+import { checkForUpdate, setUpdateEnabled, updateEnabled } from "./auto-update.mjs";
 import pricingCatalog from "./generated-pricing-catalog.mjs";
 import {
   ANTIGRAVITY_RETENTION_DAYS,
@@ -33,7 +34,7 @@ import {
   verifyCombinedLogin,
 } from "./antigravity.mjs";
 
-const VERSION = "0.4.6";
+const VERSION = "0.4.7";
 export const PRICING_VERSION = pricingCatalog.catalogVersion;
 const STATE_VERSION = 7;
 const PAIR_URL =
@@ -2957,6 +2958,7 @@ async function doctor() {
 
 function privacy() {
   console.log("词元用量采集器隐私边界");
+  console.log("- 默认自动检查官网签名更新，仅下载更新清单与采集器，不发送配对或用量信息。可用 auto-update off 关闭。");
   console.log("- 上传：Token 数量、工具、模型、时间、随机设备标识和同步状态");
   console.log("- 启用 Antigravity 后，上传最近 31 天的调用用量、哈希调用标识和可用的额度窗口");
   console.log("- 不上传：提示词、回复、代码、文件正文、项目名和本机文件路径");
@@ -2973,6 +2975,7 @@ function help() {
   token-usage repair-antigravity [--antigravity-t3-profile <实例目录名|default>] [--antigravity-since <ISO时间>]
   token-usage antigravity-profiles
   token-usage run --once
+  token-usage auto-update status|on|off
   token-usage preview [--antigravity | --antigravity-t3-profile <实例目录名|default>]
   token-usage status
   token-usage doctor
@@ -2984,7 +2987,14 @@ function help() {
 
 async function main() {
   const [command = "help", ...args] = process.argv.slice(2);
-  if (command === "pair" || command === "connect") {
+  if (command === "--version") {
+    console.log(VERSION);
+  } else if (command === "auto-update") {
+    const [action = "status"] = args;
+    if (!["on", "off", "status"].includes(action)) throw new Error("auto-update status|on|off");
+    if (action !== "status") await withRunLock(() => setUpdateEnabled(DATA_DIR, action === "on"), { wait: true });
+    console.log((await updateEnabled(DATA_DIR)) ? "自动升级已开启" : "自动升级已关闭");
+  } else if (command === "pair" || command === "connect") {
     await withRunLock(() => pair(args), { wait: true });
   } else if (command === "repair-antigravity") {
     await enableAntigravity([...args, "--check"]);
@@ -2994,7 +3004,21 @@ async function main() {
     if (profiles.length) console.log(profiles.join("\n"));
     else console.log("No local Antigravity T3 instances with readable usage files found.");
   } else if (command === "run" || command === "upload") {
-    await withRunLock(() => runPairedUsage(args), { wait: args.includes("--verify-install") });
+    await withRunLock(async () => {
+      try {
+        await runPairedUsage(args);
+      } finally {
+        // An upload problem should not freeze the collector on a buggy release.
+        if (command === "run" && args.length === 1 && args[0] === "--once" && existsSync(CONFIG_PATH)) {
+          try {
+            const result = await checkForUpdate(DATA_DIR, process.argv[1], VERSION);
+            if (result === "installed") console.log("已验证并安装新版采集器，下次同步生效。");
+          } catch {
+            console.warn("自动升级未完成，保留原版，下次同步重试。");
+          }
+        }
+      }
+    }, { wait: args.includes("--verify-install") });
   } else if (command === "preview") {
     await preview(args);
   } else if (command === "status") {

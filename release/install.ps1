@@ -9,10 +9,11 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+Write-Host 'LexMet: signed updates default to on. To disable, run token-usage.cmd auto-update off in the app folder.'
 $AssetBase = "https://www.lexmet.com/collector"
 $DataDir = if ($env:TOKEN_USAGE_DATA_DIR) { $env:TOKEN_USAGE_DATA_DIR } else { Join-Path $env:LOCALAPPDATA "TokenUsage" }
 $InstallDir = Join-Path $DataDir "app"
-$CollectorSha256 = "01504899f308c9dd87761e157192a8176555844ea05f6e8fc451a03a83e470ff"
+$CollectorSha256 = "fec9dc2a4053f0929d78ea5f9bfcabaa8917e8d75c7d42c986c737c76687c185"
 $AllowedAssetUrls = @(
   "$AssetBase/token-usage-collector.mjs",
   "$AssetBase/token-usage-collector.mjs.sha256"

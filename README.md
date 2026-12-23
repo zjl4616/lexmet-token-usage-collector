@@ -1,6 +1,6 @@
 # LexMet Token Usage Collector
 
-词元用量（LexMet）本地采集器的公开审计源码。当前版本为 `0.4.6`，支持 Windows、macOS 和 Linux，读取 Codex、Claude Code、Hermes 及（启用时）Antigravity 的本地结构化 Token 计数，并每 1 小时向词元用量服务同步一次。
+词元用量（LexMet）本地采集器的公开审计源码。当前版本为 `0.4.7`，支持 Windows、macOS 和 Linux，读取 Codex、Claude Code、Hermes 及（启用时）Antigravity 的本地结构化 Token 计数，并每 1 小时向词元用量服务同步一次。
 
 正式网站：<https://www.lexmet.com/>
 
@@ -35,15 +35,16 @@
 
 ## 固定网络目标
 
-安装器与修复脚本只从以下地址下载发布文件：
+安装、修复及自动更新只使用以下发布地址
 
+- `https://www.lexmet.com/collector/update.json`
 - `https://www.lexmet.com/collector/install.sh`
 - `https://www.lexmet.com/collector/install.ps1`
 - `https://www.lexmet.com/collector/repair-antigravity.cmd`
 - `https://www.lexmet.com/collector/token-usage-collector.mjs`
 - `https://www.lexmet.com/collector/token-usage-collector.mjs.sha256`
 
-采集器运行时只访问：
+配对、心跳与用量同步仅访问以下 API
 
 - `https://api.lexmet.com/api/token/v1/devices/pair`
 - `https://api.lexmet.com/api/token/v1/devices/heartbeat`
@@ -55,7 +56,9 @@
 
 0.4.6 增加家庭用量对账。采集器按已选来源复查最近 7 天内可读的 Gemini 记录，补传缺失记录并标记计数冲突。本人在家庭页同意共享 Google 邮箱后，设备可核对当前登录，发现不一致时暂停该来源。核对时的登录无法证明每次历史调用的账号。
 
-现有安装不会自动更换程序。已配对设备可在官网连接页使用修复或升级入口，保留原有配对。
+0.4.6 及更早版本需要在原电脑上从官网修复升级一次，沿用原配对。0.4.7 起默认在已安装采集器的每次 `run --once` 结束时检查更新。验证官方 Ed25519 签名、版本、大小和 SHA-256 后，用本机 Node 检查语法和版本。仅替换验证通过的新版程序与校验文件，保留上一版，下次同步生效。不会重新配对、重设采集范围或改写定时任务。
+
+macOS / Linux 可用 `~/.local/bin/token-usage auto-update off` 关闭。Windows 在 PowerShell 运行 `& "$env:LOCALAPPDATA\TokenUsage\app\token-usage.cmd" auto-update off`。将 `off` 换为 `on` 可开启，换为 `status` 可查看开关。
 
 `0.4.5` 在 `0.4.4` 基础上允许将顶层 Antigravity 存储目录（如 `antigravity-acp` 或 `~/.gemini/antigravity`）通过软链接迁移至外置盘，同时保持跨账号与跨实例隔离、继续拒绝 `conversations` 内部或跨实例符号链接，并在外置盘未挂载时安全降级为 `partial`。
 

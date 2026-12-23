@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+echo "LexMet: signed updates default to on. To disable: token-usage auto-update off"
 
 PAIR_CODE=""
 REPAIR=""
@@ -10,7 +11,7 @@ T3_PROFILE=""
 ANTIGRAVITY_SINCE=""
 ASSET_BASE="https://www.lexmet.com/collector"
 INSTALL_DIR="${TOKEN_USAGE_DATA_DIR:-${HOME}/.token-usage}/app"
-COLLECTOR_SHA256="01504899f308c9dd87761e157192a8176555844ea05f6e8fc451a03a83e470ff"
+COLLECTOR_SHA256="fec9dc2a4053f0929d78ea5f9bfcabaa8917e8d75c7d42c986c737c76687c185"
 
 sha256_file() {
   if command -v shasum >/dev/null 2>&1; then

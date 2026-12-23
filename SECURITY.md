@@ -17,6 +17,7 @@
 
 - `src/token-usage-collector.mjs` 的流式字段投影
 - 固定配对与上传 URL
+- 自动升级使用内置 Ed25519 公钥，签名绑定固定程序名、版本、字节数和 SHA-256。下载地址只在程序内指定。旧版、未知字段、签名错误、字节数或摘要不符的候选文件不会执行。通过语法及版本检查后在同目录替换文件，原程序保留为 token-usage-collector.mjs.previous。
 - `redirect: "error"` 和安装器重定向拒绝
 - 状态文件的路径哈希最小化
 - 同会话物理分卷选择与子代理/fork replay 排除

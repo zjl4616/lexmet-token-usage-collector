@@ -1,6 +1,6 @@
 {
   "name": "lexmet-token-usage-collector",
-  "version": "0.4.6",
+  "version": "0.4.7",
   "private": true,
   "type": "module",
   "description": "Public audit source for the LexMet token usage collector",
@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "check": "node --check src/token-usage-collector.mjs && node --check src/antigravity.mjs && node --check scripts/build.mjs && node --check scripts/verify-release.mjs",
+    "check": "node --check src/token-usage-collector.mjs && node --check src/antigravity.mjs && node --check src/auto-update.mjs && node --check scripts/build.mjs && node --check scripts/verify-release.mjs",
     "test": "node --test test/*.test.mjs",
     "verify:release": "npm run build && node scripts/verify-release.mjs"
   },

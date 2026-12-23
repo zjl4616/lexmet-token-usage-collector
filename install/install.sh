@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+echo "LexMet: signed updates default to on. To disable: token-usage auto-update off"
 
 PAIR_CODE=""
 REPAIR=""

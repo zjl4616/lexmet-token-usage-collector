@@ -54,3 +54,7 @@
 ## 本地写入
 
 macOS/Linux 默认写入 `~/.token-usage/`，Windows 默认写入 `%LOCALAPPDATA%\TokenUsage\`（含后台任务脚本 `run.cmd` 与 ASCII JScript 静默启动包装 `run-hidden.js`）。后台任务每 1 小时运行一次，仅创建或更新采集器自己的 LaunchAgent、systemd user timer 或 Windows 计划任务（Windows 通过 `wscript.exe //B //NoLogo //E:JScript` 静默调用 `run-hidden.js` 启动 `run.cmd`，不弹出控制台黑框）。
+
+## 自动升级
+
+0.4.7 起，已安装的采集器默认在每次同步任务结束时向 https://www.lexmet.com/collector/update.json 发起无凭据的 GET 请求。仅在签名有效且版本更高时从 https://www.lexmet.com/collector/token-usage-collector.mjs 下载。两次请求都禁止重定向，不发送设备标识、登录信息或用量。官网可见常规网络连接信息。仅在采集器 app 目录内暂存、备份和替换程序与校验文件。用 auto-update off 可关闭，设置保存在专用数据目录的 auto-update.disabled 中。

@@ -4,19 +4,19 @@
 import {
   chmod,
   mkdir,
-  readFile,
+  readFile as readFile2,
   readdir as readdir2,
-  rename,
-  rm,
+  rename as rename2,
+  rm as rm2,
   rmdir,
   stat,
-  writeFile
+  writeFile as writeFile2
 } from "node:fs/promises";
 import { createReadStream, existsSync, realpathSync } from "node:fs";
 import { homedir, hostname, platform, arch } from "node:os";
-import path2 from "node:path";
-import { createHash as createHash2, randomUUID } from "node:crypto";
-import { execFileSync, spawnSync as spawnSync2 } from "node:child_process";
+import path3 from "node:path";
+import { createHash as createHash3, randomUUID } from "node:crypto";
+import { execFileSync as execFileSync2, spawnSync as spawnSync2 } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 
@@ -931,14 +931,14 @@ var TokenParser = class {
     this.stack = [];
     opts = Object.assign(Object.assign({}, defaultOpts2), opts);
     if (opts.paths) {
-      this.paths = opts.paths.map((path3) => {
-        if (path3 === void 0 || path3 === "$*")
+      this.paths = opts.paths.map((path4) => {
+        if (path4 === void 0 || path4 === "$*")
           return void 0;
-        if (!path3.startsWith("$"))
-          throw new TokenParserError(`Invalid selector "${path3}". Should start with "$".`);
-        const pathParts = path3.split(".").slice(1);
+        if (!path4.startsWith("$"))
+          throw new TokenParserError(`Invalid selector "${path4}". Should start with "$".`);
+        const pathParts = path4.split(".").slice(1);
         if (pathParts.includes(""))
-          throw new TokenParserError(`Invalid selector "${path3}". ".." syntax not supported.`);
+          throw new TokenParserError(`Invalid selector "${path4}". ".." syntax not supported.`);
         return pathParts;
       });
     }
@@ -952,21 +952,21 @@ var TokenParser = class {
   shouldEmit() {
     if (!this.paths)
       return true;
-    return this.paths.some((path3) => {
+    return this.paths.some((path4) => {
       var _a;
-      if (path3 === void 0)
+      if (path4 === void 0)
         return true;
-      if (path3.length !== this.stack.length)
+      if (path4.length !== this.stack.length)
         return false;
-      for (let i = 0; i < path3.length - 1; i++) {
-        const selector2 = path3[i];
+      for (let i = 0; i < path4.length - 1; i++) {
+        const selector2 = path4[i];
         const key = this.stack[i + 1].key;
         if (selector2 === "*")
           continue;
         if (selector2 !== (key === null || key === void 0 ? void 0 : key.toString()))
           return false;
       }
-      const selector = path3[path3.length - 1];
+      const selector = path4[path4.length - 1];
       if (selector === "*")
         return true;
       return selector === ((_a = this.key) === null || _a === void 0 ? void 0 : _a.toString());
@@ -1212,6 +1212,124 @@ var JSONParser = class {
     };
   }
 };
+
+// src/auto-update.mjs
+import { createHash, createPublicKey, verify } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { lstat, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+var FILE = "token-usage-collector.mjs";
+var MANIFEST = "https://www.lexmet.com/collector/update.json";
+var BUNDLE = "https://www.lexmet.com/collector/token-usage-collector.mjs";
+var PUBLIC_KEY = createPublicKey({
+  key: Buffer.from("MCowBQYDK2VwAyEAVEI8QbqJwqXX3R1TgcwfrXV/r7zqE47orYbHHjAekyo=", "base64"),
+  format: "der",
+  type: "spki"
+});
+var MAX_BYTES = 4 * 1024 * 1024;
+var digest = (data) => createHash("sha256").update(data).digest("hex");
+var checksum = (bytes) => digest(bytes) + "  " + FILE + "\n";
+function versionParts(version) {
+  if (typeof version !== "string" || !/^(?:0|[1-9]\d{0,6})(?:\.(?:0|[1-9]\d{0,6})){2}$/.test(version)) {
+    throw new Error("Invalid collector version");
+  }
+  return version.split(".").map(Number);
+}
+function newer(candidate, current) {
+  const a = versionParts(candidate), b = versionParts(current);
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return false;
+}
+function releaseMessage({ version, size, sha256 }) {
+  versionParts(version);
+  if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_BYTES || typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256)) throw new Error("Invalid release metadata");
+  return Buffer.from(["LexMet collector v1", FILE, version, size, sha256, ""].join("\n"));
+}
+function verifyRelease(manifest, bytes, key = PUBLIC_KEY) {
+  if (!manifest || Object.keys(manifest).sort().join(",") !== "sha256,signature,size,version" || typeof manifest.signature !== "string" || !/^[A-Za-z0-9+/]{86}==$/.test(manifest.signature) || !verify(null, releaseMessage(manifest), key, Buffer.from(manifest.signature, "base64"))) {
+    throw new Error("Invalid collector release signature");
+  }
+  if (bytes !== void 0 && (bytes.length !== manifest.size || digest(bytes) !== manifest.sha256)) {
+    throw new Error("Signed release does not match collector");
+  }
+}
+async function download(url, limit, request) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12e3);
+  try {
+    const response = await request(url, {
+      signal: controller.signal,
+      redirect: "error",
+      credentials: "omit",
+      cache: "no-store"
+    });
+    if (response.status !== 200 || response.url !== url || response.redirected || !response.body || Number(response.headers.get("content-length")) > limit) throw new Error("Unexpected release response");
+    const parts = [];
+    let length = 0;
+    for await (const chunk of response.body) {
+      length += chunk.length;
+      if (length > limit) throw new Error("Oversized release");
+      parts.push(chunk);
+    }
+    return Buffer.concat(parts, length);
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}
+async function updateEnabled(dataDir) {
+  try {
+    await lstat(path.join(dataDir, "auto-update.disabled"));
+    return false;
+  } catch (error) {
+    if (error.code === "ENOENT") return true;
+    throw error;
+  }
+}
+async function setUpdateEnabled(dataDir, enabled) {
+  const marker = path.join(dataDir, "auto-update.disabled");
+  if (enabled) return rm(marker, { force: true });
+  if (await updateEnabled(dataDir)) await writeFile(marker, "", { mode: 384, flag: "wx" });
+}
+async function checkForUpdate(dataDir, entry, current, { request = fetch, key = PUBLIC_KEY } = {}) {
+  const dir = path.join(dataDir, "app");
+  const target = path.join(dir, FILE);
+  if (path.resolve(entry) !== target || !await updateEnabled(dataDir)) return "disabled";
+  if (!(await lstat(dir)).isDirectory() || !(await lstat(target)).isFile()) return "skipped";
+  const original = await readFile(target);
+  const manifest = JSON.parse((await download(MANIFEST, 4096, request)).toString("utf8"));
+  verifyRelease(manifest, void 0, key);
+  if (!newer(manifest.version, current)) return "current";
+  const next = await download(BUNDLE, manifest.size, request);
+  verifyRelease(manifest, next, key);
+  const stage = await mkdtemp(path.join(dir, ".update-"));
+  const file = path.join(stage, FILE);
+  const sum = target + ".sha256";
+  try {
+    await writeFile(file, next, { mode: 448, flag: "wx" });
+    const options = { windowsHide: true, stdio: ["ignore", "pipe", "ignore"], timeout: 8e3, maxBuffer: 4096 };
+    execFileSync(process.execPath, ["--check", file], options);
+    const reported = execFileSync(process.execPath, [file, "--version"], options).toString().trim();
+    if (reported !== manifest.version) throw new Error("Incompatible collector");
+    verifyRelease(manifest, await readFile(file), key);
+    if (!await updateEnabled(dataDir) || !(await readFile(target)).equals(original)) return "skipped";
+    await writeFile(file + ".previous", original, { mode: 448, flag: "wx" });
+    await writeFile(file + ".oldsum", checksum(original), { mode: 384, flag: "wx" });
+    await writeFile(file + ".sha256", checksum(next), { mode: 384, flag: "wx" });
+    await rename(file + ".previous", target + ".previous");
+    await rename(file + ".sha256", sum);
+    try {
+      await rename(file, target);
+    } catch (error) {
+      await rename(file + ".oldsum", sum);
+      throw error;
+    }
+    return "installed";
+  } finally {
+    await rm(stage, { recursive: true, force: true }).catch(() => {
+    });
+  }
+}
 
 // src/generated-pricing-catalog.mjs
 var generated_pricing_catalog_default = {
@@ -3026,11 +3144,11 @@ import {
   rmSync,
   writeFileSync
 } from "node:fs";
-import { lstat, readdir, realpath } from "node:fs/promises";
+import { lstat as lstat2, readdir, realpath } from "node:fs/promises";
 import { execFile, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash as createHash2 } from "node:crypto";
 import { devNull, tmpdir } from "node:os";
-import path from "node:path";
+import path2 from "node:path";
 var ANTIGRAVITY_SOURCE = "Antigravity";
 var ANTIGRAVITY_RETENTION_DAYS = 31;
 var MAX_METADATA_BYTES = 64 * 1024 * 1024;
@@ -3407,11 +3525,11 @@ function deduplicateCalls(calls, now) {
       unattributedCalls += 1;
       continue;
     }
-    const digest = createHash("sha256").update(`antigravity
+    const digest2 = createHash2("sha256").update(`antigravity
 response:${responseId}`).digest("hex");
     const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens, totalTokens } = group.counts;
     events.push({
-      eventId: `agy-${digest}`,
+      eventId: `agy-${digest2}`,
       source: ANTIGRAVITY_SOURCE,
       provider,
       model,
@@ -3428,7 +3546,7 @@ response:${responseId}`).digest("hex");
   return { events, unattributedCalls, excludedCalls };
 }
 function* executableCandidates(name, directories) {
-  const paths = new Set(directories.filter(Boolean).map((directory) => path.resolve(directory, name)));
+  const paths = new Set(directories.filter(Boolean).map((directory) => path2.resolve(directory, name)));
   for (const candidate of paths) {
     try {
       accessSync(candidate, constants.X_OK);
@@ -3443,7 +3561,7 @@ function cliName(name) {
 function cliCandidates(name, directories = []) {
   return executableCandidates(cliName(name), [
     ...directories,
-    ...(process.env.PATH || "").split(path.delimiter)
+    ...(process.env.PATH || "").split(path2.delimiter)
   ]);
 }
 async function sqliteRuntime({ sqliteOnly = false, nativeOnly = false } = {}) {
@@ -3464,8 +3582,8 @@ async function sqliteRuntime({ sqliteOnly = false, nativeOnly = false } = {}) {
   }
   if (!nativeOnly) {
     const configured = process.env.TOKEN_USAGE_SQLITE_PATH;
-    const preferred = configured && path.isAbsolute(configured) && path.basename(configured).toLowerCase() === cliName("sqlite3") ? path.dirname(configured) : null;
-    for (const sqlite of cliCandidates("sqlite3", [preferred, path.dirname(process.execPath)])) {
+    const preferred = configured && path2.isAbsolute(configured) && path2.basename(configured).toLowerCase() === cliName("sqlite3") ? path2.dirname(configured) : null;
+    for (const sqlite of cliCandidates("sqlite3", [preferred, path2.dirname(process.execPath)])) {
       const probe = spawnSync(sqlite, ["-init", devNull, "-batch", "-readonly", ":memory:", "SELECT 1;"], {
         encoding: "utf8",
         timeout: 2e3,
@@ -3540,18 +3658,18 @@ var SQLITE_FILE = /\.(?:db|sqlite3?)$/i;
 var LEGACY_CONVERSATION_FILE = /\.(?:pb|jsonl?)(?:\.gz)?$/i;
 var SQLITE_WAL_FILE = /\.(?:db|sqlite3?)-wal$/i;
 function t3AntigravityBase(homeDir) {
-  return path.join(homeDir, ".t3", "userdata", "providers", "antigravity");
+  return path2.join(homeDir, ".t3", "userdata", "providers", "antigravity");
 }
 function t3AntigravityDirectory(homeDir, profileId) {
   if (!PROFILE_ID.test(profileId || "")) throw new Error("T3 Antigravity \u5B9E\u4F8B\u6807\u8BC6\u65E0\u6548");
-  return path.join(t3AntigravityBase(homeDir), profileId);
+  return path2.join(t3AntigravityBase(homeDir), profileId);
 }
 function emptyConversations(errors = 0) {
   return { found: false, files: [], unsupported: [], errors };
 }
 function isWithinDirectory(directory, base) {
-  const relative = path.relative(base, directory);
-  return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  const relative = path2.relative(base, directory);
+  return relative !== "" && relative !== ".." && !relative.startsWith(`..${path2.sep}`) && !path2.isAbsolute(relative);
 }
 function isSameOrWithinDirectory(directory, base) {
   return directory === base || isWithinDirectory(directory, base);
@@ -3569,11 +3687,11 @@ async function existingRealpath(target) {
   }
 }
 function standardStoragePaths(homeDir) {
-  const gemini = path.join(homeDir, ".gemini");
+  const gemini = path2.join(homeDir, ".gemini");
   return [
     ["desktop", gemini, "antigravity"],
     ["desktop", gemini, "antigravity-ide"],
-    ["desktop", path.join(homeDir, ".config"), "antigravity"],
+    ["desktop", path2.join(homeDir, ".config"), "antigravity"],
     ["cli", gemini, "antigravity-cli"],
     ["cli", gemini, "antigravity-acp"]
   ];
@@ -3588,20 +3706,20 @@ async function t3ProfileIds(homeDir) {
 }
 async function forbiddenRelocationBases(homeDir, { excludeProfileId = null, excludeStandard = false } = {}) {
   const candidates = [t3AntigravityBase(homeDir)];
-  const backupPath = path.join(homeDir, ".gemini", "antigravity-backup");
+  const backupPath = path2.join(homeDir, ".gemini", "antigravity-backup");
   if (excludeStandard) {
     candidates.push(backupPath);
   } else {
     candidates.push(
-      path.join(homeDir, ".gemini"),
-      path.join(homeDir, ".config", "antigravity"),
+      path2.join(homeDir, ".gemini"),
+      path2.join(homeDir, ".config", "antigravity"),
       backupPath,
-      ...standardStoragePaths(homeDir).map(([, base, storage]) => path.join(base, storage))
+      ...standardStoragePaths(homeDir).map(([, base, storage]) => path2.join(base, storage))
     );
   }
   for (const id of await t3ProfileIds(homeDir)) {
     if (excludeProfileId && id === excludeProfileId) continue;
-    candidates.push(path.join(t3AntigravityBase(homeDir), id, "antigravity-acp"));
+    candidates.push(path2.join(t3AntigravityBase(homeDir), id, "antigravity-acp"));
   }
   const resolved = await Promise.all(candidates.map(existingRealpath));
   return [...new Set(resolved.filter(Boolean))];
@@ -3612,15 +3730,15 @@ async function inspectConversations(base, storage, { allowRelocatedStorage = fal
   let rootExists = false;
   try {
     const realBase = await realpath(base);
-    const storagePath = path.join(realBase, storage);
+    const storagePath = path2.join(realBase, storage);
     let realStorage;
     try {
-      const storageStat = await lstat(storagePath);
+      const storageStat = await lstat2(storagePath);
       rootExists = true;
       if (storageStat.isSymbolicLink()) {
         if (!allowRelocatedStorage) return emptyConversations(1);
         realStorage = await realpath(storagePath);
-        if (!(await lstat(realStorage)).isDirectory() || path.dirname(realStorage) === realStorage) {
+        if (!(await lstat2(realStorage)).isDirectory() || path2.dirname(realStorage) === realStorage) {
           return emptyConversations(1);
         }
         if (isSameOrWithinDirectory(realBase, realStorage)) return emptyConversations(1);
@@ -3638,9 +3756,9 @@ async function inspectConversations(base, storage, { allowRelocatedStorage = fal
       return emptyConversations(Number(rootExists || error.code !== "ENOENT"));
     }
     rootExists = false;
-    const designated = path.join(realStorage, "conversations");
+    const designated = path2.join(realStorage, "conversations");
     try {
-      const designatedStat = await lstat(designated);
+      const designatedStat = await lstat2(designated);
       rootExists = true;
       if (designatedStat.isSymbolicLink() || !designatedStat.isDirectory()) return emptyConversations(1);
       root = await realpath(designated);
@@ -3664,7 +3782,7 @@ async function inspectConversations(base, storage, { allowRelocatedStorage = fal
     }
     const databaseNames = new Set(entries.filter((entry) => entry.isFile() && SQLITE_FILE.test(entry.name)).map((entry) => entry.name));
     for (const entry of entries) {
-      const filePath = path.join(directory, entry.name);
+      const filePath = path2.join(directory, entry.name);
       if (entry.isDirectory()) {
         pending.push(filePath);
       } else if (entry.isSymbolicLink()) {
@@ -3684,7 +3802,7 @@ function hasConversations({ files, unsupported }) {
 async function inspectT3Profile(homeDir, profileId) {
   const directory = t3AntigravityDirectory(homeDir, profileId);
   try {
-    if (!(await lstat(directory)).isDirectory()) return emptyConversations(1);
+    if (!(await lstat2(directory)).isDirectory()) return emptyConversations(1);
   } catch (error) {
     return emptyConversations(Number(error.code !== "ENOENT"));
   }
@@ -3728,50 +3846,50 @@ async function compareFamilyLogin(homeDir, selected, scope, binding) {
     } else {
       const active = [];
       for (const [, base, storage] of standardStoragePaths(homeDir)) {
-        const directory2 = path.join(base, storage);
-        if (lstatSync(path.join(directory2, "conversations"), { throwIfNoEntry: false })) active.push(directory2);
+        const directory2 = path2.join(base, storage);
+        if (lstatSync(path2.join(directory2, "conversations"), { throwIfNoEntry: false })) active.push(directory2);
       }
       if (active.length !== 1) return "unavailable";
       const directory = active[0];
-      if (await realpath(directory) !== path.join(await realpath(homeDir), path.relative(homeDir, directory)) || lstatSync(path.join(homeDir, ".gemini", "antigravity-unified-session"), { throwIfNoEntry: false })) return "unavailable";
+      if (await realpath(directory) !== path2.join(await realpath(homeDir), path2.relative(homeDir, directory)) || lstatSync(path2.join(homeDir, ".gemini", "antigravity-unified-session"), { throwIfNoEntry: false })) return "unavailable";
       const name = "antigravity-oauth-token";
-      if ([name + "-unified", name + "-unified-session"].some((file2) => lstatSync(path.join(directory, file2), { throwIfNoEntry: false }))) return "unavailable";
+      if ([name + "-unified", name + "-unified-session"].some((file2) => lstatSync(path2.join(directory, file2), { throwIfNoEntry: false }))) return "unavailable";
       source = { directory, name };
     }
     if (!source) return "unavailable";
-    const file = path.join(source.directory, source.name);
-    const stat2 = await lstat(file);
+    const file = path2.join(source.directory, source.name);
+    const stat2 = await lstat2(file);
     if (!stat2.isFile() || stat2.size > 65536) return "unavailable";
     const email = JSON.parse(readFileSync(file, "utf8")).id_token_email;
     if (typeof email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(email.trim())) return "unavailable";
-    const value = createHash("sha256").update(binding.bindingId + "\n" + email.trim().toLowerCase()).digest("hex");
+    const value = createHash2("sha256").update(binding.bindingId + "\n" + email.trim().toLowerCase()).digest("hex");
     return value === binding.expectedDigest ? "matched" : "mismatch";
   } catch {
     return "unavailable";
   }
 }
-function matchesLogin(bytes, digest) {
+function matchesLogin(bytes, digest2) {
   const email = JSON.parse(bytes.toString("utf8")).id_token_email;
-  return typeof email === "string" && email.trim().length > 0 && createHash("sha256").update(email.trim().toLowerCase()).digest("hex") === digest;
+  return typeof email === "string" && email.trim().length > 0 && createHash2("sha256").update(email.trim().toLowerCase()).digest("hex") === digest2;
 }
-async function verifyCombinedLogin(homeDir, profileId, digest) {
+async function verifyCombinedLogin(homeDir, profileId, digest2) {
   const rejected = new Error("Antigravity account or source verification failed. Upload blocked.");
   try {
-    if (!PROFILE_ID.test(digest || "")) throw rejected;
-    const profile = path.join(t3AntigravityDirectory(homeDir, profileId), "antigravity-acp");
-    const cli = path.join(homeDir, ".gemini", "antigravity-cli");
-    const marker = path.join(homeDir, ".gemini", "antigravity-unified-session");
-    const token = path.join(profile, "antigravity-oauth-token");
-    if (await realpath(profile) !== profile || await realpath(cli) !== cli || !(await lstat(marker)).isFile() || !(await lstat(token)).isFile() || t3QuotaSource(path.dirname(profile))?.name !== "antigravity-oauth-token" || !matchesLogin(readFileSync(token), digest)) throw rejected;
+    if (!PROFILE_ID.test(digest2 || "")) throw rejected;
+    const profile = path2.join(t3AntigravityDirectory(homeDir, profileId), "antigravity-acp");
+    const cli = path2.join(homeDir, ".gemini", "antigravity-cli");
+    const marker = path2.join(homeDir, ".gemini", "antigravity-unified-session");
+    const token = path2.join(profile, "antigravity-oauth-token");
+    if (await realpath(profile) !== profile || await realpath(cli) !== cli || !(await lstat2(marker)).isFile() || !(await lstat2(token)).isFile() || t3QuotaSource(path2.dirname(profile))?.name !== "antigravity-oauth-token" || !matchesLogin(readFileSync(token), digest2)) throw rejected;
     for (const name of ["antigravity-oauth-token", "antigravity-oauth-token-unified"]) {
-      if (lstatSync(path.join(cli, name), { throwIfNoEntry: false })) throw rejected;
+      if (lstatSync(path2.join(cli, name), { throwIfNoEntry: false })) throw rejected;
     }
     const result = spawnSync(
       "/usr/bin/secret-tool",
       ["lookup", "service", "gemini", "username", "antigravity-unified"],
       { timeout: 5e3, maxBuffer: 65536, stdio: ["ignore", "pipe", "ignore"] }
     );
-    if (result.status !== 0 || !matchesLogin(result.stdout, digest)) throw rejected;
+    if (result.status !== 0 || !matchesLogin(result.stdout, digest2)) throw rejected;
   } catch {
     throw rejected;
   }
@@ -3780,7 +3898,7 @@ async function discoverCombined(homeDir, profileId) {
   const profile = t3AntigravityDirectory(homeDir, profileId);
   const [t3, cli] = await Promise.all([
     inspectConversations(profile, "antigravity-acp"),
-    inspectConversations(path.join(homeDir, ".gemini"), "antigravity-cli")
+    inspectConversations(path2.join(homeDir, ".gemini"), "antigravity-cli")
   ]);
   if (!t3.files.length || !cli.files.length || t3.errors || cli.errors) {
     throw new Error("Both Antigravity sources must be readable.");
@@ -3810,7 +3928,7 @@ async function discoverDatabases(homeDir, t3Profile, scope) {
       profileRequired: false
     };
   }
-  const gemini = path.join(homeDir, ".gemini");
+  const gemini = path2.join(homeDir, ".gemini");
   const locations = standardStoragePaths(homeDir);
   const standardForbidden = () => forbiddenRelocationBases(homeDir, { excludeStandard: true });
   const [inventories, backup, t3] = await Promise.all([
@@ -3924,7 +4042,7 @@ async function readAntigravityUsage({ homeDir, now, sqliteOnly = false, t3Profil
         failedFiles += 1;
         continue;
       }
-      const conversation = path.basename(filePath).replace(SQLITE_FILE, "");
+      const conversation = path2.basename(filePath).replace(SQLITE_FILE, "");
       for (const call of callsFromRows(generations, steps, conversation)) calls.push(call);
     }
   }
@@ -3948,10 +4066,10 @@ async function readAntigravityUsage({ homeDir, now, sqliteOnly = false, t3Profil
   return { events, ...coverage, state, complete: state === "complete" };
 }
 function agyExecutable(homeDir) {
-  const directories = [path.join(homeDir, ".local", "bin")];
+  const directories = [path2.join(homeDir, ".local", "bin")];
   if (process.platform === "win32") {
-    const local = process.env.LOCALAPPDATA || path.join(homeDir, "AppData", "Local");
-    directories.push(path.join(local, "agy", "bin"));
+    const local = process.env.LOCALAPPDATA || path2.join(homeDir, "AppData", "Local");
+    directories.push(path2.join(local, "agy", "bin"));
   }
   return cliCandidates("agy", directories).next().value ?? null;
 }
@@ -3991,10 +4109,10 @@ function t3QuotaSource(profile) {
   const session = `${unified}-session`;
   const unifiedLogin = ["", "1", "true", "on"].includes((process.env.AGY_UNIFIED_LOGIN ?? "").trim().toLowerCase());
   for (const directory of [
-    path.join(profile, "antigravity-acp"),
-    path.join(profile, "usage-home", ".gemini", "antigravity-cli")
+    path2.join(profile, "antigravity-acp"),
+    path2.join(profile, "usage-home", ".gemini", "antigravity-cli")
   ]) {
-    const stat2 = (name2) => lstatSync(path.join(directory, name2), { throwIfNoEntry: false });
+    const stat2 = (name2) => lstatSync(path2.join(directory, name2), { throwIfNoEntry: false });
     const useUnified = unifiedLogin && Boolean(stat2(session));
     const name = useUnified ? unified : regular;
     const source = stat2(name);
@@ -4003,22 +4121,22 @@ function t3QuotaSource(profile) {
   }
   return null;
 }
-async function readAntigravityQuota(homeDir, t3Profile, digest) {
+async function readAntigravityQuota(homeDir, t3Profile, digest2) {
   const agy = agyExecutable(homeDir);
   if (!agy) return null;
   if (!t3Profile) return runQuotaProbe(agy, homeDir);
   const source = t3QuotaSource(t3AntigravityDirectory(homeDir, t3Profile));
   if (!source) return null;
-  const usageHome = mkdtempSync(path.join(tmpdir(), "lexmet-agy-usage-"));
+  const usageHome = mkdtempSync(path2.join(tmpdir(), "lexmet-agy-usage-"));
   try {
     chmodSync(usageHome, 448);
-    const cli = path.join(usageHome, ".gemini", "antigravity-cli");
+    const cli = path2.join(usageHome, ".gemini", "antigravity-cli");
     mkdirSync(cli, { recursive: true, mode: 448 });
-    const target = path.join(cli, source.name);
-    copyFileSync(path.join(source.directory, source.name), target, constants.COPYFILE_EXCL);
+    const target = path2.join(cli, source.name);
+    copyFileSync(path2.join(source.directory, source.name), target, constants.COPYFILE_EXCL);
     chmodSync(target, 384);
-    if (digest && !matchesLogin(readFileSync(target), digest)) return null;
-    if (source.session) writeFileSync(path.join(cli, source.session), "", { mode: 384, flag: "wx" });
+    if (digest2 && !matchesLogin(readFileSync(target), digest2)) return null;
+    if (source.session) writeFileSync(path2.join(cli, source.session), "", { mode: 384, flag: "wx" });
     return await runQuotaProbe(agy, usageHome, true);
   } finally {
     rmSync(usageHome, { recursive: true, force: true, maxRetries: 3 });
@@ -4064,7 +4182,7 @@ function runQuotaProbe(agy, cwd, isolated = false) {
 }
 
 // src/token-usage-collector.mjs
-var VERSION = "0.4.6";
+var VERSION = "0.4.7";
 var PRICING_VERSION = generated_pricing_catalog_default.catalogVersion;
 var STATE_VERSION = 7;
 var PAIR_URL = "https://api.lexmet.com/api/token/v1/devices/pair";
@@ -4142,17 +4260,17 @@ var CLAUDE_PROJECTION_PATHS = [
   "$.message.usage.cache_creation.ephemeral_1h_input_tokens"
 ];
 var HERMES_API_CALL_PATTERN = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}) INFO \[([^\]]+)\] agent\.conversation_loop: API call #[^:]+: model=(\S+) provider=(\S+) in=(\d+) out=(\d+) total=(\d+)(?: latency=\S+s)?(?: cache=(\d+)\/\d+ \([^)]*\))?/;
-var HOME_DIR = path2.resolve(process.env.TOKEN_USAGE_HOME || homedir());
-var DATA_DIR = process.env.TOKEN_USAGE_DATA_DIR ? path2.resolve(process.env.TOKEN_USAGE_DATA_DIR) : process.platform === "win32" ? path2.join(
-  process.env.LOCALAPPDATA || path2.join(HOME_DIR, "AppData", "Local"),
+var HOME_DIR = path3.resolve(process.env.TOKEN_USAGE_HOME || homedir());
+var DATA_DIR = process.env.TOKEN_USAGE_DATA_DIR ? path3.resolve(process.env.TOKEN_USAGE_DATA_DIR) : process.platform === "win32" ? path3.join(
+  process.env.LOCALAPPDATA || path3.join(HOME_DIR, "AppData", "Local"),
   "TokenUsage"
-) : path2.join(HOME_DIR, ".token-usage");
-var CONFIG_PATH = path2.join(DATA_DIR, "config.json");
-var STATE_PATH = path2.join(DATA_DIR, "state.json");
-var ANTIGRAVITY_STATE_PATH = path2.join(DATA_DIR, "antigravity-state.json");
-var STATUS_PATH = path2.join(DATA_DIR, "status.json");
-var LOG_PATH = path2.join(DATA_DIR, "collector.log");
-var RUN_LOCK_DIR = path2.join(DATA_DIR, ".sync-lock");
+) : path3.join(HOME_DIR, ".token-usage");
+var CONFIG_PATH = path3.join(DATA_DIR, "config.json");
+var STATE_PATH = path3.join(DATA_DIR, "state.json");
+var ANTIGRAVITY_STATE_PATH = path3.join(DATA_DIR, "antigravity-state.json");
+var STATUS_PATH = path3.join(DATA_DIR, "status.json");
+var LOG_PATH = path3.join(DATA_DIR, "collector.log");
+var RUN_LOCK_DIR = path3.join(DATA_DIR, ".sync-lock");
 function asObject(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : null;
 }
@@ -4393,7 +4511,7 @@ function projectedUsage(record, prefix, fieldNames) {
   return found ? usage : null;
 }
 async function parseCodexFile(filePath) {
-  let sessionId = path2.basename(filePath, ".jsonl");
+  let sessionId = path3.basename(filePath, ".jsonl");
   let startedAt = null;
   let endedAt = null;
   let model = "unknown";
@@ -4504,7 +4622,7 @@ async function parseCodexFile(filePath) {
   };
 }
 async function parseClaudeFile(filePath) {
-  let sessionId = path2.basename(filePath, ".jsonl");
+  let sessionId = path3.basename(filePath, ".jsonl");
   let startedAt = null;
   let endedAt = null;
   let model = "unknown";
@@ -4623,7 +4741,7 @@ async function parseHermesLogFile(filePath) {
   const records = [];
   let content = "";
   try {
-    content = await readFile(filePath, "utf8");
+    content = await readFile2(filePath, "utf8");
   } catch {
     return records;
   }
@@ -4910,7 +5028,7 @@ function addDailyUsage(buckets, identity, timestamp2, usage) {
 function finalizeDailyEvents(buckets) {
   return Array.from(buckets.values()).map((bucket) => {
     const pricingCalculated = bucket.hasPricedUsage && !bucket.hasUnpricedUsage;
-    const eventHash = createHash2("sha256").update(
+    const eventHash = createHash3("sha256").update(
       dailyEventKey({
         source: bucket.source,
         sessionId: bucket.sessionId,
@@ -4950,7 +5068,7 @@ function finalizeDailyEvents(buckets) {
   );
 }
 async function readCodexUsagePoints(filePath) {
-  let sessionId = path2.basename(filePath, ".jsonl");
+  let sessionId = path3.basename(filePath, ".jsonl");
   let model = "unknown";
   let modelProvider = "";
   let forkedFromId = null;
@@ -5098,7 +5216,7 @@ function codexTokenFingerprint(record) {
     "payload.info.last_token_usage.reasoning_output_tokens",
     "payload.info.last_token_usage.total_tokens"
   ];
-  return createHash2("sha256").update(
+  return createHash3("sha256").update(
     fields2.map(
       (field) => Object.hasOwn(record, field) ? JSON.stringify(record[field]) : ""
     ).join("\n"),
@@ -5192,7 +5310,7 @@ function codexReplayBoundary(rollout, sessionsById) {
   };
 }
 async function readClaudeUsagePoints(filePath) {
-  let sessionId = path2.basename(filePath, ".jsonl");
+  let sessionId = path3.basename(filePath, ".jsonl");
   const points = [];
   await readProjectedJsonLines(filePath, CLAUDE_PROJECTION_PATHS, (record) => {
     if (typeof record.sessionId === "string") {
@@ -5339,7 +5457,7 @@ async function listFiles(root, suffix) {
       continue;
     }
     for (const entry of entries) {
-      const fullPath = path2.join(current, entry.name);
+      const fullPath = path3.join(current, entry.name);
       if (entry.isDirectory()) {
         pending.push(fullPath);
       } else if (entry.isFile() && entry.name.endsWith(suffix)) {
@@ -5362,7 +5480,7 @@ async function listFilesMatching(root, predicate) {
       continue;
     }
     for (const entry of entries) {
-      const fullPath = path2.join(current, entry.name);
+      const fullPath = path3.join(current, entry.name);
       if (entry.isDirectory()) {
         pending.push(fullPath);
       } else if (entry.isFile() && predicate(entry.name, fullPath)) {
@@ -5374,8 +5492,8 @@ async function listFilesMatching(root, predicate) {
 }
 async function listHermesLogFiles() {
   const roots = [
-    path2.join(HOME_DIR, ".hermes", "logs"),
-    path2.join(HOME_DIR, ".hermes", "profiles")
+    path3.join(HOME_DIR, ".hermes", "logs"),
+    path3.join(HOME_DIR, ".hermes", "profiles")
   ];
   const files = [];
   for (const root of roots) {
@@ -5390,14 +5508,14 @@ async function listHermesLogFiles() {
 }
 async function readJson(filePath, fallback) {
   try {
-    return JSON.parse(await readFile(filePath, "utf8"));
+    return JSON.parse(await readFile2(filePath, "utf8"));
   } catch {
     return fallback;
   }
 }
 async function writePrivateJson(filePath, value) {
-  await mkdir(path2.dirname(filePath), { recursive: true });
-  await writeFile(filePath, `${JSON.stringify(value, null, 2)}
+  await mkdir(path3.dirname(filePath), { recursive: true });
+  await writeFile2(filePath, `${JSON.stringify(value, null, 2)}
 `, {
     encoding: "utf8",
     mode: 384
@@ -5410,9 +5528,9 @@ async function replacePrivateJson(filePath, value) {
   const temporary = `${filePath}.${randomUUID()}.tmp`;
   try {
     await writePrivateJson(temporary, value);
-    await rename(temporary, filePath);
+    await rename2(temporary, filePath);
   } finally {
-    await rm(temporary, { force: true });
+    await rm2(temporary, { force: true });
   }
 }
 function isProcessRunning(pid) {
@@ -5445,7 +5563,7 @@ async function clearAbandonedRunLock() {
   for (const name of markers) {
     const match = /^(\d+)-[a-f0-9-]{36}$/.exec(name);
     if (!match || isProcessRunning(Number(match[1]))) return false;
-    await rm(path2.join(RUN_LOCK_DIR, name), { force: true });
+    await rm2(path3.join(RUN_LOCK_DIR, name), { force: true });
   }
   return removeEmptyRunLock();
 }
@@ -5463,11 +5581,11 @@ async function tryLockRun() {
     }
   }
   const name = `${process.pid}-${randomUUID()}`;
-  const marker = path2.join(RUN_LOCK_DIR, name);
-  await writeFile(marker, "", { flag: "wx", mode: 384 });
+  const marker = path3.join(RUN_LOCK_DIR, name);
+  await writeFile2(marker, "", { flag: "wx", mode: 384 });
   const markers = await readdir2(RUN_LOCK_DIR);
   if (markers.length === 1 && markers[0] === name) return marker;
-  await rm(marker, { force: true });
+  await rm2(marker, { force: true });
   await removeEmptyRunLock();
   return null;
 }
@@ -5487,7 +5605,7 @@ async function withRunLock(task, { wait = false } = {}) {
   try {
     await task();
   } finally {
-    await rm(marker, { force: true });
+    await rm2(marker, { force: true });
     await removeEmptyRunLock();
   }
 }
@@ -5496,12 +5614,12 @@ async function fileSignature(filePath) {
   return `${metadata.size}:${Math.trunc(metadata.mtimeMs)}`;
 }
 function stateFileKey(sourceId, root, filePath) {
-  const relativePath = path2.relative(root, filePath).split(path2.sep).join("/");
-  const digest = createHash2("sha256").update(relativePath, "utf8").digest("hex");
-  return `${sourceId}:${digest}`;
+  const relativePath = path3.relative(root, filePath).split(path3.sep).join("/");
+  const digest2 = createHash3("sha256").update(relativePath, "utf8").digest("hex");
+  return `${sourceId}:${digest2}`;
 }
 function sessionStateKey(event) {
-  return createHash2("sha256").update(`${event.source}
+  return createHash3("sha256").update(`${event.source}
 ${event.eventId}`, "utf8").digest("hex");
 }
 function earliestIso(left, right) {
@@ -5551,9 +5669,9 @@ async function scanUsage({ ignoreState = false } = {}) {
   let parsedFiles = 0;
   const hermesLogFiles = await listHermesLogFiles();
   const hermesDatabaseFiles = [
-    path2.join(HOME_DIR, ".hermes", "state.db"),
+    path3.join(HOME_DIR, ".hermes", "state.db"),
     ...await listFilesMatching(
-      path2.join(HOME_DIR, ".hermes", "profiles"),
+      path3.join(HOME_DIR, ".hermes", "profiles"),
       (name) => name === "state.db"
     )
   ].filter(
@@ -5563,31 +5681,31 @@ async function scanUsage({ ignoreState = false } = {}) {
     {
       id: "codex",
       kind: "codex",
-      root: path2.join(HOME_DIR, ".codex", "sessions"),
+      root: path3.join(HOME_DIR, ".codex", "sessions"),
       suffix: ".jsonl"
     },
     {
       id: "codex-archived",
       kind: "codex",
-      root: path2.join(HOME_DIR, ".codex", "archived_sessions"),
+      root: path3.join(HOME_DIR, ".codex", "archived_sessions"),
       suffix: ".jsonl"
     },
     {
       id: "claude",
       kind: "claude",
-      root: path2.join(HOME_DIR, ".claude", "projects"),
+      root: path3.join(HOME_DIR, ".claude", "projects"),
       suffix: ".jsonl"
     },
     {
       id: "hermes-log",
       kind: "hermes-log",
-      root: path2.join(HOME_DIR, ".hermes"),
+      root: path3.join(HOME_DIR, ".hermes"),
       files: hermesLogFiles
     },
     {
       id: "hermes-db",
       kind: "hermes-db",
-      root: path2.join(HOME_DIR, ".hermes"),
+      root: path3.join(HOME_DIR, ".hermes"),
       files: hermesDatabaseFiles
     }
   ];
@@ -5814,7 +5932,7 @@ async function sendHeartbeat(config, { antigravityStatus: antigravityStatus2, an
 }
 async function reconcileEvents(config, events) {
   const serializedEvents = JSON.stringify(events);
-  const manifestHash = createHash2("sha256").update(serializedEvents, "utf8").digest("hex");
+  const manifestHash = createHash3("sha256").update(serializedEvents, "utf8").digest("hex");
   const requestBody = JSON.stringify({
     manifest: {
       schemaVersion: 1,
@@ -5903,9 +6021,9 @@ async function verifyAntigravityLedger(config, records) {
   const missing = /* @__PURE__ */ new Set();
   const conflicts = /* @__PURE__ */ new Set();
   for (let i = 0; i < records.length; i += 500) {
-    const verify = records.slice(i, i + 500).map((e) => ({
+    const verify2 = records.slice(i, i + 500).map((e) => ({
       eventId: e.eventId,
-      digest: createHash2("sha256").update(JSON.stringify([
+      digest: createHash3("sha256").update(JSON.stringify([
         e.startedAt,
         e.model,
         e.inputTokens,
@@ -5916,9 +6034,9 @@ async function verifyAntigravityLedger(config, records) {
         e.totalTokens
       ])).digest("hex")
     }));
-    const result = await antigravityRequest(config, { verify });
-    const ids = new Set(verify.map((item) => item.eventId));
-    if (result?.checked !== verify.length || !Array.isArray(result.missing) || !Array.isArray(result.conflicts) || ![...result.missing, ...result.conflicts].every((id) => ids.delete(id))) {
+    const result = await antigravityRequest(config, { verify: verify2 });
+    const ids = new Set(verify2.map((item) => item.eventId));
+    if (result?.checked !== verify2.length || !Array.isArray(result.missing) || !Array.isArray(result.conflicts) || ![...result.missing, ...result.conflicts].every((id) => ids.delete(id))) {
       throw new Error("Invalid Antigravity ledger receipt.");
     }
     for (const id of result.missing) missing.add(id);
@@ -5932,7 +6050,7 @@ async function syncAntigravity(config) {
     return { status: antigravityStatus("disabled", now), scannedAt: null, quotaInScope: false };
   }
   const combined = config.antigravityScope === "t3+cli";
-  const verify = () => verifyCombinedLogin(HOME_DIR, config.antigravityT3Profile, config.antigravityAccountHash);
+  const verify2 = () => verifyCombinedLogin(HOME_DIR, config.antigravityT3Profile, config.antigravityAccountHash);
   const blocked = (accountCheck2) => ({
     status: { ...antigravityStatus("partial", now), ...accountCheck2 ? { accountCheck: accountCheck2 } : {} },
     scannedAt: null,
@@ -5947,14 +6065,14 @@ async function syncAntigravity(config) {
   if (binding != null && (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(binding.bindingId) || !/^[a-f0-9]{64}$/.test(binding.expectedDigest))) return blocked();
   const checkLogin = () => compareFamilyLogin(HOME_DIR, config.antigravityT3Profile, config.antigravityScope, binding);
   const first = binding ? await checkLogin() : null;
-  const guardPath = path2.join(DATA_DIR, "antigravity-account-guard.json");
+  const guardPath = path3.join(DATA_DIR, "antigravity-account-guard.json");
   const hold = async () => {
     await replacePrivateJson(guardPath, { deviceId: config.deviceId, paused: true });
     return blocked({ bindingId: binding.bindingId, state: "mismatch" });
   };
   if (first === "mismatch") return hold();
   const unverified = () => blocked(binding ? { bindingId: binding.bindingId, state: "unavailable" } : null);
-  if (combined && !await verify().then(() => true, () => false)) return unverified();
+  if (combined && !await verify2().then(() => true, () => false)) return unverified();
   let scan;
   try {
     scan = await readAntigravityUsage({
@@ -5966,7 +6084,7 @@ async function syncAntigravity(config) {
   } catch {
     return blocked();
   }
-  if (combined && (!scan.complete || !await verify().then(() => true, () => false))) return unverified();
+  if (combined && (!scan.complete || !await verify2().then(() => true, () => false))) return unverified();
   const last = binding ? await checkLogin() : null;
   if (last === "mismatch") return hold();
   const accountCheck = binding ? {
@@ -5975,7 +6093,7 @@ async function syncAntigravity(config) {
   } : null;
   let guard;
   try {
-    guard = JSON.parse(await readFile(guardPath, "utf8"));
+    guard = JSON.parse(await readFile2(guardPath, "utf8"));
     if (typeof guard?.deviceId !== "string" || !guard.paused && !Number.isFinite(Date.parse(guard.since))) return blocked();
   } catch (error) {
     if (error.code !== "ENOENT") return blocked();
@@ -6014,16 +6132,16 @@ async function syncAntigravity(config) {
       const repairs = [];
       for (const record of scopedRecords) {
         const event = antigravityUploadEvent(record);
-        const digest = createHash2("sha256").update(JSON.stringify(event)).digest("hex");
-        observed[event.eventId] = digest;
+        const digest2 = createHash3("sha256").update(JSON.stringify(event)).digest("hex");
+        observed[event.eventId] = digest2;
         if (settings.ledgerVersion === 1 && event.startedAt >= auditSince) {
           if (audit.conflicts.has(event.eventId)) continue;
           if (!audit.missing.has(event.eventId)) {
-            confirmed[event.eventId] = digest;
+            confirmed[event.eventId] = digest2;
             continue;
           }
           if (before[event.eventId]) repairs.push(record);
-        } else if (before[event.eventId] === digest) continue;
+        } else if (before[event.eventId] === digest2) continue;
         changes.push(event);
       }
       for (let index = 0; index < changes.length; index += ANTIGRAVITY_UPLOAD_BATCH_SIZE) {
@@ -6238,24 +6356,24 @@ async function localNodeExecutables() {
   const fixed = win ? [
     process.env.NVM_SYMLINK,
     process.env.FNM_MULTISHELL_PATH,
-    process.env.ProgramFiles && path2.join(process.env.ProgramFiles, "nodejs"),
-    process.env["ProgramFiles(x86)"] && path2.join(process.env["ProgramFiles(x86)"], "nodejs"),
-    process.env.LOCALAPPDATA && path2.join(process.env.LOCALAPPDATA, "Programs", "nodejs")
-  ] : ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/opt/local/bin", path2.join(HOME_DIR, ".local", "bin")];
+    process.env.ProgramFiles && path3.join(process.env.ProgramFiles, "nodejs"),
+    process.env["ProgramFiles(x86)"] && path3.join(process.env["ProgramFiles(x86)"], "nodejs"),
+    process.env.LOCALAPPDATA && path3.join(process.env.LOCALAPPDATA, "Programs", "nodejs")
+  ] : ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/opt/local/bin", path3.join(HOME_DIR, ".local", "bin")];
   const versionManagers = win ? [[process.env.NVM_HOME, []]] : [
-    [path2.join(process.env.NVM_DIR || path2.join(HOME_DIR, ".nvm"), "versions", "node"), ["bin"]],
-    [path2.join(HOME_DIR, ".volta", "tools", "image", "node"), ["bin"]]
+    [path3.join(process.env.NVM_DIR || path3.join(HOME_DIR, ".nvm"), "versions", "node"), ["bin"]],
+    [path3.join(HOME_DIR, ".volta", "tools", "image", "node"), ["bin"]]
   ];
   for (const [root, suffix] of versionManagers) {
     if (!root) continue;
     const entries = await readdir2(root, { withFileTypes: true }).catch(() => []);
     const installed = entries.filter((entry) => entry.isDirectory() && /^v?\d/.test(entry.name));
     installed.sort((a, b) => b.name.localeCompare(a.name, "en", { numeric: true }));
-    fixed.push(...installed.map((entry) => path2.join(root, entry.name, ...suffix)));
+    fixed.push(...installed.map((entry) => path3.join(root, entry.name, ...suffix)));
   }
   const candidates = [
     process.execPath,
-    ...(process.env.PATH || "").split(path2.delimiter).concat(fixed).filter((directory) => directory && path2.isAbsolute(directory)).map((directory) => path2.join(directory, nodeName))
+    ...(process.env.PATH || "").split(path3.delimiter).concat(fixed).filter((directory) => directory && path3.isAbsolute(directory)).map((directory) => path3.join(directory, nodeName))
   ];
   return [...new Set(candidates)].filter(existsSync);
 }
@@ -6277,8 +6395,8 @@ function stableNodeExecutable(execPath = process.execPath, {
   if (!match) return execPath;
   const [, prefix, formula] = match;
   const candidates = [
-    ...formula === "node" ? [path2.join(prefix, "bin", "node")] : [],
-    path2.join(prefix, "opt", formula, "bin", "node")
+    ...formula === "node" ? [path3.join(prefix, "bin", "node")] : [],
+    path3.join(prefix, "opt", formula, "bin", "node")
   ];
   for (const candidate of candidates) {
     try {
@@ -6300,7 +6418,7 @@ async function resolveInstallerRuntime(args) {
         windowsHide: true
       });
       const resolved = probe.stdout?.trim();
-      if (probe.status === 0 && resolved && path2.isAbsolute(resolved)) {
+      if (probe.status === 0 && resolved && path3.isAbsolute(resolved)) {
         console.log(resolved);
         return;
       }
@@ -6339,13 +6457,13 @@ function windowsTaskCommand(launcherPath) {
   return `wscript.exe //B //NoLogo //E:JScript "${launcherPath}"`;
 }
 async function installManagementCommand() {
-  const collectorPath = path2.resolve(process.argv[1]);
+  const collectorPath = path3.resolve(process.argv[1]);
   if (process.platform === "win32") {
-    const directory = path2.join(DATA_DIR, "app");
+    const directory = path3.join(DATA_DIR, "app");
     await mkdir(directory, { recursive: true });
-    const command2 = path2.join(directory, "token-usage.cmd");
-    const relative = path2.relative(directory, collectorPath);
-    const target = (path2.isAbsolute(relative) ? "" : "%~dp0") + windowsBatchValue(relative);
+    const command2 = path3.join(directory, "token-usage.cmd");
+    const relative = path3.relative(directory, collectorPath);
+    const target = (path3.isAbsolute(relative) ? "" : "%~dp0") + windowsBatchValue(relative);
     const shim = [
       "@echo off",
       "setlocal DisableDelayedExpansion",
@@ -6355,14 +6473,14 @@ async function installManagementCommand() {
       "exit /b %errorlevel%",
       ""
     ].join("\r\n");
-    await writeFile(path2.join(directory, "node-path"), `${process.execPath}\r
+    await writeFile2(path3.join(directory, "node-path"), `${process.execPath}\r
 `, "utf8");
-    await writeFile(command2, shim, "utf8");
+    await writeFile2(command2, shim, "utf8");
     return command2;
   }
-  const command = path2.join(HOME_DIR, ".local", "bin", "token-usage");
-  await mkdir(path2.dirname(command), { recursive: true });
-  await writeFile(command, `#!/bin/sh
+  const command = path3.join(HOME_DIR, ".local", "bin", "token-usage");
+  await mkdir(path3.dirname(command), { recursive: true });
+  await writeFile2(command, `#!/bin/sh
 exec ${shellQuote(stableNodeExecutable())} ${shellQuote(collectorPath)} "$@"
 `, { mode: 493 });
   await chmod(command, 493);
@@ -6371,7 +6489,7 @@ exec ${shellQuote(stableNodeExecutable())} ${shellQuote(collectorPath)} "$@"
 function servicePaths() {
   if (process.platform === "darwin") {
     return {
-      definition: path2.join(
+      definition: path3.join(
         HOME_DIR,
         "Library",
         "LaunchAgents",
@@ -6381,21 +6499,21 @@ function servicePaths() {
     };
   }
   if (process.platform === "linux") {
-    const unitDir = path2.join(HOME_DIR, ".config", "systemd", "user");
+    const unitDir = path3.join(HOME_DIR, ".config", "systemd", "user");
     return {
-      definition: path2.join(unitDir, "token-usage.service"),
-      timer: path2.join(unitDir, "token-usage.timer"),
+      definition: path3.join(unitDir, "token-usage.service"),
+      timer: path3.join(unitDir, "token-usage.timer"),
       label: "token-usage.timer"
     };
   }
   return {
-    definition: path2.join(DATA_DIR, "run.cmd"),
-    launcher: path2.join(DATA_DIR, "run-hidden.js"),
+    definition: path3.join(DATA_DIR, "run.cmd"),
+    launcher: path3.join(DATA_DIR, "run-hidden.js"),
     label: "TokenUsageCollector"
   };
 }
 async function installService() {
-  const collectorPath = path2.resolve(process.argv[1]);
+  const collectorPath = path3.resolve(process.argv[1]);
   const nodePath = stableNodeExecutable();
   const paths = servicePaths();
   const config = await readJson(CONFIG_PATH, {});
@@ -6406,7 +6524,7 @@ async function installService() {
     ...process.env.TOKEN_USAGE_HOME ? { TOKEN_USAGE_HOME: HOME_DIR } : {},
     ...process.env.TOKEN_USAGE_DATA_DIR ? { TOKEN_USAGE_DATA_DIR: DATA_DIR } : {}
   });
-  await mkdir(path2.dirname(paths.definition), { recursive: true });
+  await mkdir(path3.dirname(paths.definition), { recursive: true });
   if (process.platform === "darwin") {
     const environment = serviceEnvironment.length ? `<key>EnvironmentVariables</key>
   <dict>${serviceEnvironment.map(([name, value]) => `<key>${name}</key><string>${xmlEscape(value)}</string>`).join("")}</dict>` : "";
@@ -6430,9 +6548,9 @@ async function installService() {
 </dict>
 </plist>
 `;
-    await writeFile(paths.definition, plist, "utf8");
+    await writeFile2(paths.definition, plist, "utf8");
     spawnSync2("launchctl", ["bootout", `gui/${process.getuid()}`, paths.definition]);
-    execFileSync("launchctl", [
+    execFileSync2("launchctl", [
       "bootstrap",
       `gui/${process.getuid()}`,
       paths.definition
@@ -6458,11 +6576,11 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 `;
-    await writeFile(paths.definition, service, "utf8");
-    await writeFile(paths.timer, timer, "utf8");
-    execFileSync("systemctl", ["--user", "daemon-reload"]);
-    execFileSync("systemctl", ["--user", "enable", "token-usage.timer"]);
-    execFileSync("systemctl", ["--user", "restart", "token-usage.timer"]);
+    await writeFile2(paths.definition, service, "utf8");
+    await writeFile2(paths.timer, timer, "utf8");
+    execFileSync2("systemctl", ["--user", "daemon-reload"]);
+    execFileSync2("systemctl", ["--user", "enable", "token-usage.timer"]);
+    execFileSync2("systemctl", ["--user", "restart", "token-usage.timer"]);
   } else if (process.platform === "win32") {
     const wrapper = [
       "@echo off",
@@ -6473,10 +6591,10 @@ WantedBy=timers.target
       "exit /b %errorlevel%",
       ""
     ].join("\r\n");
-    await writeFile(paths.definition, wrapper, "utf8");
-    await writeFile(paths.launcher, windowsHiddenLauncherScript(), "ascii");
+    await writeFile2(paths.definition, wrapper, "utf8");
+    await writeFile2(paths.launcher, windowsHiddenLauncherScript(), "ascii");
     const taskCommand = windowsTaskCommand(paths.launcher);
-    execFileSync("schtasks", [
+    execFileSync2("schtasks", [
       "/Create",
       "/F",
       "/SC",
@@ -6520,7 +6638,7 @@ async function uninstallService() {
       `gui/${process.getuid()}`,
       paths.definition
     ]);
-    await rm(paths.definition, { force: true });
+    await rm2(paths.definition, { force: true });
   } else if (process.platform === "linux") {
     spawnSync2("systemctl", [
       "--user",
@@ -6528,13 +6646,13 @@ async function uninstallService() {
       "--now",
       "token-usage.timer"
     ]);
-    await rm(paths.definition, { force: true });
-    await rm(paths.timer, { force: true });
+    await rm2(paths.definition, { force: true });
+    await rm2(paths.timer, { force: true });
     spawnSync2("systemctl", ["--user", "daemon-reload"]);
   } else if (process.platform === "win32") {
     spawnSync2("schtasks", ["/Delete", "/F", "/TN", paths.label]);
-    await rm(paths.definition, { force: true });
-    await rm(paths.launcher, { force: true });
+    await rm2(paths.definition, { force: true });
+    await rm2(paths.launcher, { force: true });
   }
   console.log("\u540E\u53F0\u4EFB\u52A1\u5DF2\u5378\u8F7D\uFF0C\u672C\u5730\u7EDF\u8BA1\u6570\u636E\u548C\u8BBE\u5907\u914D\u5BF9\u4FE1\u606F\u4ECD\u4FDD\u7559");
 }
@@ -6566,9 +6684,9 @@ async function status() {
   console.log(`\u6570\u636E\u76EE\u5F55\uFF1A${DATA_DIR}`);
 }
 async function doctor() {
-  const codexPath = path2.join(HOME_DIR, ".codex", "sessions");
-  const claudePath = path2.join(HOME_DIR, ".claude", "projects");
-  const hermesPath = path2.join(HOME_DIR, ".hermes", "logs");
+  const codexPath = path3.join(HOME_DIR, ".codex", "sessions");
+  const claudePath = path3.join(HOME_DIR, ".claude", "projects");
+  const hermesPath = path3.join(HOME_DIR, ".hermes", "logs");
   console.log(`Node.js\uFF1A${process.version}`);
   console.log(`\u7CFB\u7EDF\uFF1A${platform()}-${arch()}`);
   console.log(`Codex \u65E5\u5FD7\uFF1A${existsSync(codexPath) ? "\u5DF2\u53D1\u73B0" : "\u672A\u53D1\u73B0"}`);
@@ -6588,6 +6706,7 @@ async function doctor() {
 }
 function privacy() {
   console.log("\u8BCD\u5143\u7528\u91CF\u91C7\u96C6\u5668\u9690\u79C1\u8FB9\u754C");
+  console.log("- \u9ED8\u8BA4\u81EA\u52A8\u68C0\u67E5\u5B98\u7F51\u7B7E\u540D\u66F4\u65B0\uFF0C\u4EC5\u4E0B\u8F7D\u66F4\u65B0\u6E05\u5355\u4E0E\u91C7\u96C6\u5668\uFF0C\u4E0D\u53D1\u9001\u914D\u5BF9\u6216\u7528\u91CF\u4FE1\u606F\u3002\u53EF\u7528 auto-update off \u5173\u95ED\u3002");
   console.log("- \u4E0A\u4F20\uFF1AToken \u6570\u91CF\u3001\u5DE5\u5177\u3001\u6A21\u578B\u3001\u65F6\u95F4\u3001\u968F\u673A\u8BBE\u5907\u6807\u8BC6\u548C\u540C\u6B65\u72B6\u6001");
   console.log("- \u542F\u7528 Antigravity \u540E\uFF0C\u4E0A\u4F20\u6700\u8FD1 31 \u5929\u7684\u8C03\u7528\u7528\u91CF\u3001\u54C8\u5E0C\u8C03\u7528\u6807\u8BC6\u548C\u53EF\u7528\u7684\u989D\u5EA6\u7A97\u53E3");
   console.log("- \u4E0D\u4E0A\u4F20\uFF1A\u63D0\u793A\u8BCD\u3001\u56DE\u590D\u3001\u4EE3\u7801\u3001\u6587\u4EF6\u6B63\u6587\u3001\u9879\u76EE\u540D\u548C\u672C\u673A\u6587\u4EF6\u8DEF\u5F84");
@@ -6603,6 +6722,7 @@ function help() {
   token-usage repair-antigravity [--antigravity-t3-profile <\u5B9E\u4F8B\u76EE\u5F55\u540D|default>] [--antigravity-since <ISO\u65F6\u95F4>]
   token-usage antigravity-profiles
   token-usage run --once
+  token-usage auto-update status|on|off
   token-usage preview [--antigravity | --antigravity-t3-profile <\u5B9E\u4F8B\u76EE\u5F55\u540D|default>]
   token-usage status
   token-usage doctor
@@ -6613,7 +6733,14 @@ function help() {
 }
 async function main() {
   const [command = "help", ...args] = process.argv.slice(2);
-  if (command === "pair" || command === "connect") {
+  if (command === "--version") {
+    console.log(VERSION);
+  } else if (command === "auto-update") {
+    const [action = "status"] = args;
+    if (!["on", "off", "status"].includes(action)) throw new Error("auto-update status|on|off");
+    if (action !== "status") await withRunLock(() => setUpdateEnabled(DATA_DIR, action === "on"), { wait: true });
+    console.log(await updateEnabled(DATA_DIR) ? "\u81EA\u52A8\u5347\u7EA7\u5DF2\u5F00\u542F" : "\u81EA\u52A8\u5347\u7EA7\u5DF2\u5173\u95ED");
+  } else if (command === "pair" || command === "connect") {
     await withRunLock(() => pair(args), { wait: true });
   } else if (command === "repair-antigravity") {
     await enableAntigravity([...args, "--check"]);
@@ -6623,7 +6750,20 @@ async function main() {
     if (profiles.length) console.log(profiles.join("\n"));
     else console.log("No local Antigravity T3 instances with readable usage files found.");
   } else if (command === "run" || command === "upload") {
-    await withRunLock(() => runPairedUsage(args), { wait: args.includes("--verify-install") });
+    await withRunLock(async () => {
+      try {
+        await runPairedUsage(args);
+      } finally {
+        if (command === "run" && args.length === 1 && args[0] === "--once" && existsSync(CONFIG_PATH)) {
+          try {
+            const result = await checkForUpdate(DATA_DIR, process.argv[1], VERSION);
+            if (result === "installed") console.log("\u5DF2\u9A8C\u8BC1\u5E76\u5B89\u88C5\u65B0\u7248\u91C7\u96C6\u5668\uFF0C\u4E0B\u6B21\u540C\u6B65\u751F\u6548\u3002");
+          } catch {
+            console.warn("\u81EA\u52A8\u5347\u7EA7\u672A\u5B8C\u6210\uFF0C\u4FDD\u7559\u539F\u7248\uFF0C\u4E0B\u6B21\u540C\u6B65\u91CD\u8BD5\u3002");
+          }
+        }
+      }
+    }, { wait: args.includes("--verify-install") });
   } else if (command === "preview") {
     await preview(args);
   } else if (command === "status") {
@@ -6648,7 +6788,7 @@ async function main() {
     help();
   }
 }
-var invokedPath = process.argv[1] ? pathToFileURL(path2.resolve(process.argv[1])).href : "";
+var invokedPath = process.argv[1] ? pathToFileURL(path3.resolve(process.argv[1])).href : "";
 if (import.meta.url === invokedPath) {
   main().catch(async (error) => {
     const message = error instanceof Error ? error.message : String(error);

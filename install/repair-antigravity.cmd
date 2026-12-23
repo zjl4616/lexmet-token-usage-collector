@@ -19,6 +19,7 @@ mkdir "%LEXMET_STAGE%" || goto failed
 set "LEXMET_NEW=%LEXMET_STAGE%\token-usage-collector.mjs"
 set "LEXMET_HASH=__COLLECTOR_SHA256__"
 echo Downloading the official LexMet collector...
+echo Signed updates default to on. To disable, run token-usage.cmd auto-update off in the app folder.
 curl.exe -q --fail --silent --show-error --proto "=https" --connect-timeout 20 --max-time 120 --output "%LEXMET_NEW%" "https://www.lexmet.com/collector/token-usage-collector.mjs"
 if errorlevel 1 goto cleanupfailed
 "%LEXMET_BOOT%" -e "const fs=require('node:fs'), crypto=require('node:crypto'); if(crypto.createHash('sha256').update(fs.readFileSync(process.argv[1])).digest('hex')!==process.argv[2]) throw Error('Collector checksum mismatch')" "%LEXMET_NEW%" "%LEXMET_HASH%"
