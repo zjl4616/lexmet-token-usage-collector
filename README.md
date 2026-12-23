@@ -1,6 +1,6 @@
 # LexMet Token Usage Collector
 
-词元用量（LexMet）本地采集器的公开审计源码。当前版本为 `0.4.7`，支持 Windows、macOS 和 Linux，读取 Codex、Claude Code、Hermes 及（启用时）Antigravity 的本地结构化 Token 计数，并每 1 小时向词元用量服务同步一次。
+词元用量（LexMet）本地采集器的公开审计源码。当前版本为 `0.4.8`，支持 Windows、macOS 和 Linux，读取 Codex、Claude Code、Hermes 及（启用时）Antigravity 的本地结构化 Token 计数，并每 1 小时向词元用量服务同步一次。
 
 正式网站：<https://www.lexmet.com/>
 
@@ -53,6 +53,8 @@
 - `https://api.lexmet.com/api/token/v1/antigravity/events`
 
 下载和业务请求都拒绝网络重定向，API 地址不能通过命令行参数或本地配置覆盖。价格目录在发布时打包进采集器，运行时不会访问 GitHub、sub2 或 LiteLLM。
+
+0.4.8 为已配置 Google 成员名单的家庭组提供自动匹配。成员在家庭页点击「同意共享并自动匹配」，无需输入邮箱。下次同步时，采集器仅在本机比对所选来源的登录邮箱。命中后发送本次授权与设备专属的匹配摘要，确认关联的完整邮箱会在组内显示。切换邮箱不会自动改绑。无法识别、名单外、重复关联或登录不符时暂停该设备的 Gemini 同步。成员可随时取消共享。
 
 0.4.6 增加家庭用量对账。采集器按已选来源复查最近 7 天内可读的 Gemini 记录，补传缺失记录并标记计数冲突。本人在家庭页同意共享 Google 邮箱后，设备可核对当前登录，发现不一致时暂停该来源。核对时的登录无法证明每次历史调用的账号。
 

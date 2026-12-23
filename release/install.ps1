@@ -13,7 +13,7 @@ Write-Host 'LexMet: signed updates default to on. To disable, run token-usage.cm
 $AssetBase = "https://www.lexmet.com/collector"
 $DataDir = if ($env:TOKEN_USAGE_DATA_DIR) { $env:TOKEN_USAGE_DATA_DIR } else { Join-Path $env:LOCALAPPDATA "TokenUsage" }
 $InstallDir = Join-Path $DataDir "app"
-$CollectorSha256 = "fec9dc2a4053f0929d78ea5f9bfcabaa8917e8d75c7d42c986c737c76687c185"
+$CollectorSha256 = "6f938370c15ddeea16155281f386d4a46a64cf125ada00c417a6efd036f848e3"
 $AllowedAssetUrls = @(
   "$AssetBase/token-usage-collector.mjs",
   "$AssetBase/token-usage-collector.mjs.sha256"

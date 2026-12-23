@@ -307,7 +307,8 @@ globalThis.fetch = async (url, request) => {
     return Response.json({ok:true,data:{deviceToken:"test-fixture-token",sameAccount}});
   }
   if (url.endsWith("/devices/heartbeat") && body.requestAccountCheck) {
-    return Response.json({ok:true,data:JSON.parse(process.env.AGY_CHECK || "{}")});
+    const response = body.accountMatch ? process.env.AGY_CONFIRM : process.env.AGY_CHECK;
+    return Response.json({ok:true,data:JSON.parse(response || "{}")});
   }
   if (url.endsWith("/antigravity/events") && body.verify) {
     const ids = body.verify.map(e => e.eventId);
@@ -362,7 +363,9 @@ async function requestLog(home, includePreflight = false) {
   const preflight = requests.filter(({ body }) => body.requestAccountCheck);
   for (const request of preflight) {
     assert.match(request.url, /\/devices\/heartbeat$/);
-    assert.deepEqual(Object.keys(request.body).sort(), ["collectorVersion", "requestAccountCheck"]);
+    assert.equal(request.body.accountMatchVersion, 1);
+    assert.deepEqual(Object.keys(request.body).sort(), [...(request.body.accountMatch ? ["accountMatch"] : []),
+      "accountMatchVersion", "collectorVersion", "requestAccountCheck"]);
   }
   return includePreflight ? requests : requests.filter(({ body }) => !body.requestAccountCheck);
 }
@@ -381,7 +384,7 @@ test("opt-in is paired locally and coverage is sent only after all upload acknow
   const disabled = await requestLog(home);
   assert.equal(disabled.some(({ url }) => url.endsWith("/antigravity/events")), false);
   const disabledHeartbeat = disabled.find(({ url }) => url.endsWith("/heartbeat")).body;
-  assert.equal(disabledHeartbeat.collectorVersion, "0.4.7");
+  assert.equal(disabledHeartbeat.collectorVersion, "0.4.8");
   assert.equal(disabledHeartbeat.antigravityStatus.state, "disabled");
   assert.equal(disabledHeartbeat.antigravityScannedAt, undefined);
 
@@ -679,4 +682,64 @@ test("family checks a selected login, repairs lost ACKs, flags conflicts and iso
   assert.ok(returned.status.coverageSince > at);
   assert.equal(returned.batches.length, 0);
   assert.equal((await run()).status.coverageSince, returned.status.coverageSince);
+});
+
+test("family roster only confirms a local candidate, re-checks the binding and pauses on switches", {
+  skip: !sqlite,
+}, async t => {
+  const home = await fixtureHome(t);
+  const at = new Date(Date.now() - 1000).toISOString();
+  await database(home, "antigravity-cli", "login.db", {
+    generationRows: [[1, generation(usage({ response: "roster" }), { at })]],
+  });
+  const file = path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+  const login = (email) => writeFile(file, JSON.stringify({ id_token_email: email, other: "private-material" }));
+  const hash = (x) => createHash("sha256").update(x).digest("hex");
+  const id = "816ad0a0-bd95-4909-8722-117075884db4";
+  const salt = hash("one installation");
+  const email = "alpha@example.com";
+  const choices = [hash("candidate\n" + salt + "\n" + email)];
+  const offer = { accountMatch: { id, salt, choices } };
+  const bindingId = "888ad0a0-bd95-4909-8722-117075884db4";
+  const final = { ledgerVersion: 1, accountCheck: {
+    bindingId, expectedDigest: hash(bindingId + "\n" + email), requireMatch: true,
+  } };
+  const run = async (first = offer, second = final) => {
+    fixtureRun(home, ["run", "--once"], { env: { AGY_CHECK: JSON.stringify(first), AGY_CONFIRM: JSON.stringify(second), AGY_MISSING: "1" } });
+    const requests = await requestLog(home, true);
+    assert.doesNotMatch(JSON.stringify(requests), /@example|private-material|expectedDigest|oauth-token|choices|salt/);
+    return { replies: requests.filter(r => r.body.accountMatch).map(r => r.body.accountMatch),
+      traffic: requests.filter(r => r.body.events || r.body.verify),
+      check: requests.find(r => r.body.antigravityStatus).body.antigravityStatus.accountCheck };
+  };
+  fixtureCommand(home, "pair", "--code", "TEST-CODE", "--antigravity-only");
+  await requestLog(home);
+  const missing = await run();
+  assert.deepEqual(missing, { replies: [], traffic: [], check: { state: "unavailable", bindingId: id } });
+  await login(" ALPHA@example.com ");
+  const success = await run();
+  assert.deepEqual(success.replies, [{ id, proof: hash("confirm\n" + salt + "\n" + email) }]);
+  assert.equal(success.check.state, "matched");
+  assert.equal(success.traffic.some(r => r.body.events && r.body.accountCheck.bindingId === bindingId), true);
+  assert.equal((await run(final)).replies.length, 0);
+  await rm(file);
+  assert.equal((await run(final)).traffic.length, 0);
+  await login("unlisted@example.com");
+  const outside = await run();
+  assert.deepEqual(outside, { replies: [], traffic: [], check: { bindingId: id, state: "mismatch", reason: "outside" } });
+  assert.equal((await run(final)).check.state, "mismatch");
+  await login(email);
+  const conflict = await run(offer, { matchConflict: true });
+  assert.equal(conflict.check.reason, "conflict");
+  assert.equal(conflict.traffic.length, 0);
+  const changed = await run(offer, { accountCheck: { ...final.accountCheck, expectedDigest: hash("changed") } });
+  assert.equal(changed.check.state, "mismatch");
+  assert.equal(changed.traffic.length, 0);
+  await mkdir(path.join(home, ".gemini", "antigravity", "conversations"), { recursive: true });
+  assert.equal((await run()).check.state, "unavailable");
+  const second = path.join(home, ".gemini", "antigravity", "antigravity-oauth-token");
+  await writeFile(second, JSON.stringify({ id_token_email: "different@example.com" }));
+  assert.equal((await run()).replies.length, 0);
+  await writeFile(second, JSON.stringify({ id_token_email: email }));
+  assert.equal((await run()).check.state, "matched");
 });

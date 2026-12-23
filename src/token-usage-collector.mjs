@@ -26,6 +26,7 @@ import {
   ANTIGRAVITY_SOURCE,
   antigravityDoctor,
   compareFamilyLogin,
+  matchFamilyRoster,
   antigravitySourceSelection,
   antigravitySqliteRuntime,
   listAntigravityT3Profiles,
@@ -34,7 +35,7 @@ import {
   verifyCombinedLogin,
 } from "./antigravity.mjs";
 
-const VERSION = "0.4.7";
+const VERSION = "0.4.8";
 export const PRICING_VERSION = pricingCatalog.catalogVersion;
 const STATE_VERSION = 7;
 const PAIR_URL =
@@ -2275,22 +2276,36 @@ async function syncAntigravity(config) {
     status: { ...antigravityStatus("partial", now), ...(accountCheck ? { accountCheck } : {}) },
     scannedAt: null, quotaInScope: false,
   });
-  const settings = await antigravityRequest(config, {
-    collectorVersion: VERSION, requestAccountCheck: true,
+  const guardPath = path.join(DATA_DIR, "antigravity-account-guard.json");
+  const hold = async (bindingId, reason) => {
+    await replacePrivateJson(guardPath, { deviceId: config.deviceId, paused: true });
+    return blocked({ bindingId, state: "mismatch", ...(reason ? { reason } : {}) });
+  };
+  const preflight = (reply) => antigravityRequest(config, {
+    collectorVersion: VERSION, requestAccountCheck: true, accountMatchVersion: 1,
+    ...(reply ? { accountMatch: reply } : {}),
   }, HEARTBEAT_URL).catch(() => null);
+  let settings = await preflight();
   if (!asObject(settings)) return blocked();
+  const offer = settings.accountMatch;
+  if (offer != null) {
+    if (settings.accountCheck || combined) return blocked();
+    const result = await matchFamilyRoster(HOME_DIR, config.antigravityT3Profile, config.antigravityScope, offer);
+    if (!result) return blocked();
+    if (result.state === "outside") return hold(offer.id, "outside");
+    if (!result.reply) return blocked({ bindingId: offer.id, state: "unavailable" });
+    settings = await preflight(result.reply);
+    if (settings?.matchConflict) return hold(offer.id, "conflict");
+    if (settings?.accountCheck?.requireMatch !== true || settings.accountMatch) return blocked();
+  }
   const binding = settings.accountCheck;
   if (binding != null && (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(binding.bindingId) ||
       !/^[a-f0-9]{64}$/.test(binding.expectedDigest))) return blocked();
   const checkLogin = () => compareFamilyLogin(HOME_DIR, config.antigravityT3Profile, config.antigravityScope, binding);
   const first = binding ? await checkLogin() : null;
-  const guardPath = path.join(DATA_DIR, "antigravity-account-guard.json");
-  const hold = async () => {
-    await replacePrivateJson(guardPath, { deviceId: config.deviceId, paused: true });
-    return blocked({ bindingId: binding.bindingId, state: "mismatch" });
-  };
-  if (first === "mismatch") return hold();
+  if (first === "mismatch") return hold(binding.bindingId);
   const unverified = () => blocked(binding ? { bindingId: binding.bindingId, state: "unavailable" } : null);
+  if (binding?.requireMatch && first !== "matched") return unverified();
   if (combined && !await verify().then(() => true, () => false)) return unverified();
   let scan;
   try {
@@ -2302,7 +2317,8 @@ async function syncAntigravity(config) {
   }
   if (combined && (!scan.complete || !await verify().then(() => true, () => false))) return unverified();
   const last = binding ? await checkLogin() : null;
-  if (last === "mismatch") return hold();
+  if (last === "mismatch") return hold(binding.bindingId);
+  if (binding?.requireMatch && last !== "matched") return unverified();
   const accountCheck = binding ? {
     bindingId: binding.bindingId, state: first === "matched" && last === "matched" ? "matched" : "unavailable",
   } : null;
@@ -2961,6 +2977,7 @@ function privacy() {
   console.log("- 默认自动检查官网签名更新，仅下载更新清单与采集器，不发送配对或用量信息。可用 auto-update off 关闭。");
   console.log("- 上传：Token 数量、工具、模型、时间、随机设备标识和同步状态");
   console.log("- 启用 Antigravity 后，上传最近 31 天的调用用量、哈希调用标识和可用的额度窗口");
+  console.log("- 本人同意自动匹配后，设备仅在本机比对家庭名单。仅匹配时发送本次核对摘要，组内可见确认的邮箱。");
   console.log("- 不上传：提示词、回复、代码、文件正文、项目名和本机文件路径");
   console.log("- 不上传：API Key、Cookie、密码、OAuth Token 和账号额度凭证");
   console.log(`- 本地配置：${DATA_DIR}`);

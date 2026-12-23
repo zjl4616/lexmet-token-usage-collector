@@ -3832,41 +3832,62 @@ async function listAntigravityT3Profiles(homeDir) {
   const { profiles } = await discoverT3Profiles(homeDir);
   return profiles.map(({ id }) => id);
 }
-async function compareFamilyLogin(homeDir, selected, scope, binding) {
+async function selectedLoginEmail(homeDir, selected, scope) {
   try {
     let profileId = selected;
-    let source;
+    const sources = [];
     if (!profileId && scope !== "default") {
       const selection = await antigravitySourceSelection(homeDir);
-      if (selection?.required) return "unavailable";
+      if (selection?.required) return null;
       if (!selection?.hasDefault && selection?.profiles?.length === 1) profileId = selection.profiles[0];
     }
     if (profileId) {
-      source = t3QuotaSource(t3AntigravityDirectory(homeDir, profileId));
+      sources.push(t3QuotaSource(t3AntigravityDirectory(homeDir, profileId)));
     } else {
       const active = [];
       for (const [, base, storage] of standardStoragePaths(homeDir)) {
-        const directory2 = path2.join(base, storage);
-        if (lstatSync(path2.join(directory2, "conversations"), { throwIfNoEntry: false })) active.push(directory2);
+        const directory = path2.join(base, storage);
+        if (lstatSync(path2.join(directory, "conversations"), { throwIfNoEntry: false })) active.push(directory);
       }
-      if (active.length !== 1) return "unavailable";
-      const directory = active[0];
-      if (await realpath(directory) !== path2.join(await realpath(homeDir), path2.relative(homeDir, directory)) || lstatSync(path2.join(homeDir, ".gemini", "antigravity-unified-session"), { throwIfNoEntry: false })) return "unavailable";
+      if (!active.length || lstatSync(
+        path2.join(homeDir, ".gemini", "antigravity-unified-session"),
+        { throwIfNoEntry: false }
+      )) return null;
       const name = "antigravity-oauth-token";
-      if ([name + "-unified", name + "-unified-session"].some((file2) => lstatSync(path2.join(directory, file2), { throwIfNoEntry: false }))) return "unavailable";
-      source = { directory, name };
+      for (const directory of active) {
+        if (await realpath(directory) !== path2.join(await realpath(homeDir), path2.relative(homeDir, directory))) return null;
+        if ([name + "-unified", name + "-unified-session"].some((file) => lstatSync(path2.join(directory, file), { throwIfNoEntry: false }))) return null;
+        sources.push({ directory, name });
+      }
     }
-    if (!source) return "unavailable";
-    const file = path2.join(source.directory, source.name);
-    const stat2 = await lstat2(file);
-    if (!stat2.isFile() || stat2.size > 65536) return "unavailable";
-    const email = JSON.parse(readFileSync(file, "utf8")).id_token_email;
-    if (typeof email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(email.trim())) return "unavailable";
-    const value = createHash2("sha256").update(binding.bindingId + "\n" + email.trim().toLowerCase()).digest("hex");
-    return value === binding.expectedDigest ? "matched" : "mismatch";
+    const emails = /* @__PURE__ */ new Set();
+    for (const source of sources) {
+      if (!source) return null;
+      const file = path2.join(source.directory, source.name);
+      const stat2 = await lstat2(file);
+      if (!stat2.isFile() || stat2.size > 65536) return null;
+      const email = JSON.parse(readFileSync(file, "utf8")).id_token_email;
+      if (typeof email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(email.trim())) return null;
+      emails.add(email.trim().toLowerCase());
+    }
+    return emails.size === 1 ? emails.values().next().value : null;
   } catch {
-    return "unavailable";
+    return null;
   }
+}
+async function compareFamilyLogin(homeDir, selected, scope, binding) {
+  const email = await selectedLoginEmail(homeDir, selected, scope);
+  if (!email) return "unavailable";
+  const value = createHash2("sha256").update(binding.bindingId + "\n" + email).digest("hex");
+  return value === binding.expectedDigest ? "matched" : "mismatch";
+}
+async function matchFamilyRoster(homeDir, selected, scope, offer) {
+  if (typeof offer?.id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(offer.id) || typeof offer.salt !== "string" || !/^[a-f0-9]{64}$/.test(offer.salt) || !Array.isArray(offer.choices) || !offer.choices.length || offer.choices.length > 6 || new Set(offer.choices).size !== offer.choices.length || !offer.choices.every((item) => typeof item === "string" && /^[a-f0-9]{64}$/.test(item))) return null;
+  const email = await selectedLoginEmail(homeDir, selected, scope);
+  if (!email) return { state: "unavailable" };
+  const digest2 = (kind) => createHash2("sha256").update(kind + "\n" + offer.salt + "\n" + email).digest("hex");
+  if (!offer.choices.includes(digest2("candidate"))) return { state: "outside" };
+  return { state: "matched", reply: { id: offer.id, proof: digest2("confirm") } };
 }
 function matchesLogin(bytes, digest2) {
   const email = JSON.parse(bytes.toString("utf8")).id_token_email;
@@ -4182,7 +4203,7 @@ function runQuotaProbe(agy, cwd, isolated = false) {
 }
 
 // src/token-usage-collector.mjs
-var VERSION = "0.4.7";
+var VERSION = "0.4.8";
 var PRICING_VERSION = generated_pricing_catalog_default.catalogVersion;
 var STATE_VERSION = 7;
 var PAIR_URL = "https://api.lexmet.com/api/token/v1/devices/pair";
@@ -6056,22 +6077,37 @@ async function syncAntigravity(config) {
     scannedAt: null,
     quotaInScope: false
   });
-  const settings = await antigravityRequest(config, {
+  const guardPath = path3.join(DATA_DIR, "antigravity-account-guard.json");
+  const hold = async (bindingId, reason) => {
+    await replacePrivateJson(guardPath, { deviceId: config.deviceId, paused: true });
+    return blocked({ bindingId, state: "mismatch", ...reason ? { reason } : {} });
+  };
+  const preflight = (reply) => antigravityRequest(config, {
     collectorVersion: VERSION,
-    requestAccountCheck: true
+    requestAccountCheck: true,
+    accountMatchVersion: 1,
+    ...reply ? { accountMatch: reply } : {}
   }, HEARTBEAT_URL).catch(() => null);
+  let settings = await preflight();
   if (!asObject(settings)) return blocked();
+  const offer = settings.accountMatch;
+  if (offer != null) {
+    if (settings.accountCheck || combined) return blocked();
+    const result = await matchFamilyRoster(HOME_DIR, config.antigravityT3Profile, config.antigravityScope, offer);
+    if (!result) return blocked();
+    if (result.state === "outside") return hold(offer.id, "outside");
+    if (!result.reply) return blocked({ bindingId: offer.id, state: "unavailable" });
+    settings = await preflight(result.reply);
+    if (settings?.matchConflict) return hold(offer.id, "conflict");
+    if (settings?.accountCheck?.requireMatch !== true || settings.accountMatch) return blocked();
+  }
   const binding = settings.accountCheck;
   if (binding != null && (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(binding.bindingId) || !/^[a-f0-9]{64}$/.test(binding.expectedDigest))) return blocked();
   const checkLogin = () => compareFamilyLogin(HOME_DIR, config.antigravityT3Profile, config.antigravityScope, binding);
   const first = binding ? await checkLogin() : null;
-  const guardPath = path3.join(DATA_DIR, "antigravity-account-guard.json");
-  const hold = async () => {
-    await replacePrivateJson(guardPath, { deviceId: config.deviceId, paused: true });
-    return blocked({ bindingId: binding.bindingId, state: "mismatch" });
-  };
-  if (first === "mismatch") return hold();
+  if (first === "mismatch") return hold(binding.bindingId);
   const unverified = () => blocked(binding ? { bindingId: binding.bindingId, state: "unavailable" } : null);
+  if (binding?.requireMatch && first !== "matched") return unverified();
   if (combined && !await verify2().then(() => true, () => false)) return unverified();
   let scan;
   try {
@@ -6086,7 +6122,8 @@ async function syncAntigravity(config) {
   }
   if (combined && (!scan.complete || !await verify2().then(() => true, () => false))) return unverified();
   const last = binding ? await checkLogin() : null;
-  if (last === "mismatch") return hold();
+  if (last === "mismatch") return hold(binding.bindingId);
+  if (binding?.requireMatch && last !== "matched") return unverified();
   const accountCheck = binding ? {
     bindingId: binding.bindingId,
     state: first === "matched" && last === "matched" ? "matched" : "unavailable"
@@ -6709,6 +6746,7 @@ function privacy() {
   console.log("- \u9ED8\u8BA4\u81EA\u52A8\u68C0\u67E5\u5B98\u7F51\u7B7E\u540D\u66F4\u65B0\uFF0C\u4EC5\u4E0B\u8F7D\u66F4\u65B0\u6E05\u5355\u4E0E\u91C7\u96C6\u5668\uFF0C\u4E0D\u53D1\u9001\u914D\u5BF9\u6216\u7528\u91CF\u4FE1\u606F\u3002\u53EF\u7528 auto-update off \u5173\u95ED\u3002");
   console.log("- \u4E0A\u4F20\uFF1AToken \u6570\u91CF\u3001\u5DE5\u5177\u3001\u6A21\u578B\u3001\u65F6\u95F4\u3001\u968F\u673A\u8BBE\u5907\u6807\u8BC6\u548C\u540C\u6B65\u72B6\u6001");
   console.log("- \u542F\u7528 Antigravity \u540E\uFF0C\u4E0A\u4F20\u6700\u8FD1 31 \u5929\u7684\u8C03\u7528\u7528\u91CF\u3001\u54C8\u5E0C\u8C03\u7528\u6807\u8BC6\u548C\u53EF\u7528\u7684\u989D\u5EA6\u7A97\u53E3");
+  console.log("- \u672C\u4EBA\u540C\u610F\u81EA\u52A8\u5339\u914D\u540E\uFF0C\u8BBE\u5907\u4EC5\u5728\u672C\u673A\u6BD4\u5BF9\u5BB6\u5EAD\u540D\u5355\u3002\u4EC5\u5339\u914D\u65F6\u53D1\u9001\u672C\u6B21\u6838\u5BF9\u6458\u8981\uFF0C\u7EC4\u5185\u53EF\u89C1\u786E\u8BA4\u7684\u90AE\u7BB1\u3002");
   console.log("- \u4E0D\u4E0A\u4F20\uFF1A\u63D0\u793A\u8BCD\u3001\u56DE\u590D\u3001\u4EE3\u7801\u3001\u6587\u4EF6\u6B63\u6587\u3001\u9879\u76EE\u540D\u548C\u672C\u673A\u6587\u4EF6\u8DEF\u5F84");
   console.log("- \u4E0D\u4E0A\u4F20\uFF1AAPI Key\u3001Cookie\u3001\u5BC6\u7801\u3001OAuth Token \u548C\u8D26\u53F7\u989D\u5EA6\u51ED\u8BC1");
   console.log(`- \u672C\u5730\u914D\u7F6E\uFF1A${DATA_DIR}`);

@@ -11,7 +11,7 @@ T3_PROFILE=""
 ANTIGRAVITY_SINCE=""
 ASSET_BASE="https://www.lexmet.com/collector"
 INSTALL_DIR="${TOKEN_USAGE_DATA_DIR:-${HOME}/.token-usage}/app"
-COLLECTOR_SHA256="fec9dc2a4053f0929d78ea5f9bfcabaa8917e8d75c7d42c986c737c76687c185"
+COLLECTOR_SHA256="6f938370c15ddeea16155281f386d4a46a64cf125ada00c417a6efd036f848e3"
 
 sha256_file() {
   if command -v shasum >/dev/null 2>&1; then

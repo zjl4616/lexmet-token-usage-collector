@@ -765,45 +765,71 @@ export async function listAntigravityT3Profiles(homeDir) {
 }
 
 // Only inspect the selected source following explicit family-account consent.
-// Return a comparison, never login material. A mixed desktop/CLI inventory or
-// a system-keyring login without a selected file is not evidence of a match.
-export async function compareFamilyLogin(homeDir, selected, scope, binding) {
+// Only export comparisons. All active sources in a combined scan must agree.
+// A system-keyring login without a selected file is not evidence of a match.
+async function selectedLoginEmail(homeDir, selected, scope) {
   try {
     let profileId = selected;
-    let source;
+    const sources = [];
     if (!profileId && scope !== "default") {
       const selection = await antigravitySourceSelection(homeDir);
-      if (selection?.required) return "unavailable";
+      if (selection?.required) return null;
       if (!selection?.hasDefault && selection?.profiles?.length === 1) profileId = selection.profiles[0];
     }
     if (profileId) {
-      source = t3QuotaSource(t3AntigravityDirectory(homeDir, profileId));
+      sources.push(t3QuotaSource(t3AntigravityDirectory(homeDir, profileId)));
     } else {
       const active = [];
       for (const [, base, storage] of standardStoragePaths(homeDir)) {
         const directory = path.join(base, storage);
         if (lstatSync(path.join(directory, "conversations"), { throwIfNoEntry: false })) active.push(directory);
       }
-      if (active.length !== 1) return "unavailable";
-      const directory = active[0];
-      if (await realpath(directory) !== path.join(await realpath(homeDir), path.relative(homeDir, directory)) ||
-          lstatSync(path.join(homeDir, ".gemini", "antigravity-unified-session"), { throwIfNoEntry: false })) return "unavailable";
+      if (!active.length || lstatSync(path.join(homeDir, ".gemini", "antigravity-unified-session"),
+          { throwIfNoEntry: false })) return null;
       const name = "antigravity-oauth-token";
-      if ([name + "-unified", name + "-unified-session"].some((file) =>
-        lstatSync(path.join(directory, file), { throwIfNoEntry: false }))) return "unavailable";
-      source = { directory, name };
+      for (const directory of active) {
+        if (await realpath(directory) !== path.join(await realpath(homeDir), path.relative(homeDir, directory))) return null;
+        if ([name + "-unified", name + "-unified-session"].some((file) =>
+          lstatSync(path.join(directory, file), { throwIfNoEntry: false }))) return null;
+        sources.push({ directory, name });
+      }
     }
-    if (!source) return "unavailable";
-    const file = path.join(source.directory, source.name);
-    const stat = await lstat(file);
-    if (!stat.isFile() || stat.size > 65536) return "unavailable";
-    const email = JSON.parse(readFileSync(file, "utf8")).id_token_email;
-    if (typeof email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(email.trim())) return "unavailable";
-    const value = createHash("sha256").update(binding.bindingId + "\n" + email.trim().toLowerCase()).digest("hex");
-    return value === binding.expectedDigest ? "matched" : "mismatch";
+    const emails = new Set();
+    for (const source of sources) {
+      if (!source) return null;
+      const file = path.join(source.directory, source.name);
+      const stat = await lstat(file);
+      if (!stat.isFile() || stat.size > 65536) return null;
+      const email = JSON.parse(readFileSync(file, "utf8")).id_token_email;
+      if (typeof email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(email.trim())) return null;
+      emails.add(email.trim().toLowerCase());
+    }
+    return emails.size === 1 ? emails.values().next().value : null;
   } catch {
-    return "unavailable";
+    return null;
   }
+}
+
+export async function compareFamilyLogin(homeDir, selected, scope, binding) {
+  const email = await selectedLoginEmail(homeDir, selected, scope);
+  if (!email) return "unavailable";
+  const value = createHash("sha256").update(binding.bindingId + "\n" + email).digest("hex");
+  return value === binding.expectedDigest ? "matched" : "mismatch";
+}
+
+// The enrollment ID is rotated on revocation and the salt is device-specific.
+// An address outside this family never leaves the device, even as a digest.
+export async function matchFamilyRoster(homeDir, selected, scope, offer) {
+  if (typeof offer?.id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(offer.id) ||
+      typeof offer.salt !== "string" || !/^[a-f0-9]{64}$/.test(offer.salt) ||
+      !Array.isArray(offer.choices) || !offer.choices.length || offer.choices.length > 6 ||
+      new Set(offer.choices).size !== offer.choices.length ||
+      !offer.choices.every((item) => typeof item === "string" && /^[a-f0-9]{64}$/.test(item))) return null;
+  const email = await selectedLoginEmail(homeDir, selected, scope);
+  if (!email) return { state: "unavailable" };
+  const digest = (kind) => createHash("sha256").update(kind + "\n" + offer.salt + "\n" + email).digest("hex");
+  if (!offer.choices.includes(digest("candidate"))) return { state: "outside" };
+  return { state: "matched", reply: { id: offer.id, proof: digest("confirm") } };
 }
 
 function matchesLogin(bytes, digest) {
