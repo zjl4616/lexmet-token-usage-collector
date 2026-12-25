@@ -1,5 +1,6 @@
 param(
   [string]$PairCode,
+  [switch]$Personal,
   [switch]$RepairAntigravity,
   [switch]$Antigravity,
   [switch]$AntigravityOnly,
@@ -120,7 +121,9 @@ try {
   }
 
   $RuntimeArgs = @("resolve-runtime")
-  if ($NoAntigravity) {
+  if ($Personal) {
+    $RuntimeArgs += "--personal"
+  } elseif ($NoAntigravity) {
     $RuntimeArgs += "--no-antigravity"
   } elseif ($RepairAntigravity -or $Antigravity -or $AntigravityOnly -or $AntigravityT3Profile) {
     $RuntimeArgs += "--antigravity"
@@ -134,6 +137,7 @@ try {
   $ActionArgs = @("repair-antigravity")
   if (-not $RepairAntigravity) {
     $ActionArgs = @("pair", "--code", $PairCode)
+    if ($Personal) { $ActionArgs += "--personal" }
   }
   if ($Antigravity) {
     $ActionArgs += "--antigravity"

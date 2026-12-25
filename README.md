@@ -1,6 +1,6 @@
 # LexMet Token Usage Collector
 
-词元用量（LexMet）本地采集器的公开审计源码。当前版本为 `0.4.9`，支持 Windows、macOS 和 Linux，读取 Codex、Claude Code、Hermes 及（启用时）Antigravity 的本地结构化 Token 计数，并每 1 小时向词元用量服务同步一次。
+词元用量（LexMet）本地采集器的公开审计源码。当前版本为 `0.5.0`，支持 Windows、macOS 和 Linux，读取 Codex、Claude Code、Hermes 及（启用时）Antigravity 的本地结构化 Token 计数，并每 1 小时向词元用量服务同步一次。
 
 正式网站：<https://www.lexmet.com/>
 
@@ -90,6 +90,12 @@ npm run verify:release
 ## 许可证
 
 本仓库用于公开安全和隐私审计，不代表开放商用授权。详见 [LICENSE](LICENSE) 和 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+### 0.5.0 个人多工具采集
+
+在官网连接页展开「安装选项」，勾选「开启个人多工具统计」。已有配对从 `token-usage personal on` 开启，`personal off` 关闭，`personal status` 查询。自动升级保留旧设置。可先用 `token-usage preview --personal` 离线预览。建议安装 Node.js 24 或更新版本，以读取 SQLite 和 Zstandard。
+
+除原有三项外，个人统计支持本机各配置的 Antigravity、Gemini CLI、OpenCode、OpenClaw、WorkBuddy、CodeBuddy、DeepSeek Harness、Devin、pi 和 Cola。直接读取当前系统用户下可用的原始用量文件。相同日期、设备和工具的旧归档与直采汇总不会相加。已轮转且无归档的文件、未记录计数的调用及设备以外的使用无法凭空还原。家庭额度仍由单独启用的 Antigravity 路径和账号范围决定。
 
 ### 0.4.9 个人统计校正
 

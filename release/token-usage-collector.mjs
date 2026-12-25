@@ -4,23 +4,23 @@
 import {
   chmod,
   mkdir,
-  readFile as readFile2,
-  readdir as readdir2,
+  readFile as readFile3,
+  readdir as readdir3,
   rename as rename2,
   rm as rm2,
   rmdir,
-  stat,
+  stat as stat3,
   writeFile as writeFile2
 } from "node:fs/promises";
-import { createReadStream, existsSync, realpathSync } from "node:fs";
-import { homedir, hostname, platform, arch } from "node:os";
-import path3 from "node:path";
+import { createReadStream as createReadStream2, existsSync, realpathSync as realpathSync2 } from "node:fs";
+import { homedir as homedir3, hostname, platform, arch } from "node:os";
+import path4 from "node:path";
 import { createHash as createHash3, randomUUID } from "node:crypto";
 import { execFileSync as execFileSync2, spawnSync as spawnSync2 } from "node:child_process";
 import { createInterface } from "node:readline/promises";
-import { pipeline } from "node:stream/promises";
+import { pipeline as pipeline2 } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
-import zlib from "node:zlib";
+import zlib3 from "node:zlib";
 
 // ../../node_modules/.pnpm/@streamparser+json@0.0.22/node_modules/@streamparser/json/dist/mjs/utils/utf-8.js
 var charset;
@@ -933,14 +933,14 @@ var TokenParser = class {
     this.stack = [];
     opts = Object.assign(Object.assign({}, defaultOpts2), opts);
     if (opts.paths) {
-      this.paths = opts.paths.map((path4) => {
-        if (path4 === void 0 || path4 === "$*")
+      this.paths = opts.paths.map((path5) => {
+        if (path5 === void 0 || path5 === "$*")
           return void 0;
-        if (!path4.startsWith("$"))
-          throw new TokenParserError(`Invalid selector "${path4}". Should start with "$".`);
-        const pathParts = path4.split(".").slice(1);
+        if (!path5.startsWith("$"))
+          throw new TokenParserError(`Invalid selector "${path5}". Should start with "$".`);
+        const pathParts = path5.split(".").slice(1);
         if (pathParts.includes(""))
-          throw new TokenParserError(`Invalid selector "${path4}". ".." syntax not supported.`);
+          throw new TokenParserError(`Invalid selector "${path5}". ".." syntax not supported.`);
         return pathParts;
       });
     }
@@ -954,21 +954,21 @@ var TokenParser = class {
   shouldEmit() {
     if (!this.paths)
       return true;
-    return this.paths.some((path4) => {
+    return this.paths.some((path5) => {
       var _a;
-      if (path4 === void 0)
+      if (path5 === void 0)
         return true;
-      if (path4.length !== this.stack.length)
+      if (path5.length !== this.stack.length)
         return false;
-      for (let i = 0; i < path4.length - 1; i++) {
-        const selector2 = path4[i];
+      for (let i = 0; i < path5.length - 1; i++) {
+        const selector2 = path5[i];
         const key = this.stack[i + 1].key;
         if (selector2 === "*")
           continue;
         if (selector2 !== (key === null || key === void 0 ? void 0 : key.toString()))
           return false;
       }
-      const selector = path4[path4.length - 1];
+      const selector = path5[path5.length - 1];
       if (selector === "*")
         return true;
       return selector === ((_a = this.key) === null || _a === void 0 ? void 0 : _a.toString());
@@ -1215,11 +1215,2115 @@ var JSONParser = class {
   }
 };
 
-// src/auto-update.mjs
-import { createHash, createPublicKey, verify } from "node:crypto";
-import { execFileSync } from "node:child_process";
-import { lstat, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+// src/antigravity.mjs
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  copyFileSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from "node:fs";
+import { lstat, readdir, realpath, stat } from "node:fs/promises";
+import { execFile, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { devNull, tmpdir } from "node:os";
 import path from "node:path";
+var ANTIGRAVITY_SOURCE = "Antigravity";
+var ANTIGRAVITY_RETENTION_DAYS = 31;
+var MAX_METADATA_BYTES = 64 * 1024 * 1024;
+var MAX_SQLITE_CLI_METADATA_BYTES = 32 * 1024 * 1024;
+var MAX_TOKEN_COUNT = 1e12;
+var GOOGLE_PROVIDERS = /* @__PURE__ */ new Set([3, 24, 30]);
+var LEGACY_MODELS = /* @__PURE__ */ new Map([
+  [246, "gemini-2.5-pro"],
+  [312, "gemini-2.5-flash"],
+  [313, "gemini-2.5-flash-thinking"],
+  [329, "gemini-2.5-flash-thinking"],
+  [330, "gemini-2.5-flash-lite"],
+  [281, "claude-sonnet-4"],
+  [282, "claude-sonnet-4"],
+  [290, "claude-opus-4"],
+  [291, "claude-opus-4"],
+  [333, "claude-4.5-sonnet"],
+  [334, "claude-4.5-sonnet"],
+  [340, "claude-4.5-haiku"],
+  [341, "claude-4.5-haiku"],
+  [342, "gpt-oss-120b-medium"]
+]);
+function readVarint(bytes, cursor) {
+  let result = 0n;
+  for (let shift = 0n; shift <= 63n; shift += 7n) {
+    const byte = bytes[cursor.offset++];
+    if (byte === void 0 || shift === 63n && byte > 1) {
+      throw new Error("Invalid Antigravity protobuf varint");
+    }
+    result |= BigInt(byte & 127) << shift;
+    if ((byte & 128) === 0) return result;
+  }
+  throw new Error("Invalid Antigravity protobuf varint");
+}
+function fields(bytes, wanted) {
+  const result = /* @__PURE__ */ new Map();
+  if (!bytes) return result;
+  const cursor = { offset: 0 };
+  while (cursor.offset < bytes.length) {
+    const tag = readVarint(bytes, cursor);
+    const number = Number(tag >> 3n);
+    const wire = Number(tag & 7n);
+    if (number === 0 || number > 536870911) {
+      throw new Error("Invalid Antigravity protobuf tag");
+    }
+    let value;
+    if (wire === 0) {
+      value = readVarint(bytes, cursor);
+    } else {
+      const length = wire === 2 ? Number(readVarint(bytes, cursor)) : { 1: 8, 5: 4 }[wire];
+      if (!Number.isSafeInteger(length) || length > bytes.length - cursor.offset) {
+        throw new Error("Invalid Antigravity protobuf field length");
+      }
+      const end = cursor.offset + length;
+      if (wire === 2 && wanted.includes(number)) value = bytes.subarray(cursor.offset, end);
+      cursor.offset = end;
+    }
+    if (value === void 0 || !wanted.includes(number)) continue;
+    if (!result.has(number)) result.set(number, []);
+    result.get(number).push(value);
+  }
+  return result;
+}
+function firstBytes(values, number) {
+  return values.get(number)?.find(Buffer.isBuffer);
+}
+function uint(values, number) {
+  const value = values.get(number)?.findLast((item) => typeof item === "bigint");
+  if (value === void 0) return 0;
+  const count2 = Number(value);
+  if (!Number.isSafeInteger(count2)) throw new Error("Antigravity protobuf value is out of range");
+  return count2;
+}
+function readText(values, number, limit) {
+  const encoded = firstBytes(values, number);
+  if (!encoded?.length || encoded.length > limit) return null;
+  return encoded.toString("utf8").trim();
+}
+function modelName(values, ...keys) {
+  for (const key of keys) {
+    const raw = readText(values, key, 96);
+    const name = raw?.toLowerCase().replace(/^models\//, "").replace(/ \((high|medium|low|minimal|thinking|orchestrator)\)$/, "-$1").replaceAll(" ", "-");
+    if (name && /^(?:gemini-(?:\d|pro|flash|default)[a-z0-9.-]*|(?:claude|gpt)-[a-z0-9][a-z0-9.-]*)$/.test(name)) {
+      return name;
+    }
+  }
+  return null;
+}
+function personalModelName(values, ...keys) {
+  for (const key of keys) {
+    const raw = readText(values, key, 96);
+    const model = raw?.toLowerCase().replace(/^models\//, "").replace(/ \(([a-z0-9-]+)\)$/, "-$1").replaceAll(" ", "-");
+    if (model && /^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)?$/.test(model)) return model;
+  }
+  return null;
+}
+function timestamp(blob) {
+  const values = fields(blob, [1, 2]);
+  const seconds = uint(values, 1);
+  const nanos = uint(values, 2);
+  if (seconds <= 0 || nanos >= 1e9) return null;
+  const millis = new Date(seconds * 1e3 + Math.floor(nanos / 1e6));
+  return Number.isNaN(millis.getTime()) ? null : millis.toISOString();
+}
+function stepIndexes(values) {
+  const indexes = [];
+  for (const value of values.get(2) || []) {
+    if (typeof value === "bigint") {
+      indexes.push(Number(value));
+    } else {
+      const cursor = { offset: 0 };
+      while (cursor.offset < value.length) indexes.push(Number(readVarint(value, cursor)));
+    }
+  }
+  return [...new Set(indexes.filter(Number.isSafeInteger))];
+}
+function parseUsage(blob, personal = false) {
+  if (!blob) return null;
+  const values = fields(blob, [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12]);
+  const cacheWriteTokens = uint(values, 4);
+  const cacheReadTokens = uint(values, 5);
+  const inputTokens = uint(values, 2) + cacheReadTokens + cacheWriteTokens;
+  const recordedOutput = uint(values, 3);
+  const visibleOutput = uint(values, 10);
+  const recordedReasoning = uint(values, 9);
+  const reasoningTokens = personal && values.has(10) ? Math.max(recordedReasoning, recordedOutput - visibleOutput) : recordedReasoning;
+  const outputTokens = Math.max(recordedOutput, visibleOutput + reasoningTokens);
+  const totalTokens = inputTokens + outputTokens;
+  if (totalTokens === 0) return null;
+  if (!Number.isSafeInteger(totalTokens) || totalTokens > MAX_TOKEN_COUNT) {
+    throw new Error("Antigravity token count is out of range");
+  }
+  const ids = /* @__PURE__ */ new Map();
+  for (const [kind, number] of [["response", 11], ["provider", 12], ["message", 7]]) {
+    const id = readText(values, number, 512);
+    if (id && /^[!-~]+$/.test(id)) ids.set(kind, id);
+  }
+  return {
+    ids,
+    modelId: uint(values, 1),
+    providerCode: uint(values, 6),
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    reasoningTokens,
+    totalTokens
+  };
+}
+function sameCounters(left, right) {
+  return left.inputTokens === right.inputTokens && left.outputTokens === right.outputTokens && left.cacheReadTokens === right.cacheReadTokens && left.cacheWriteTokens === right.cacheWriteTokens && left.reasoningTokens === right.reasoningTokens && (!left.modelId || !right.modelId || left.modelId === right.modelId);
+}
+function parseAttempts(values, primaryField, retryField, personal) {
+  const primary = parseUsage(firstBytes(values, primaryField), personal);
+  const attempts = [{ usage: primary, ordinal: 0 }];
+  let mirrorFound = false;
+  for (const [index, retry] of (values.get(retryField) || []).entries()) {
+    if (!Buffer.isBuffer(retry)) continue;
+    const retryFields = fields(retry, [2]);
+    const usage = parseUsage(firstBytes(retryFields, 2), personal);
+    if (!usage) continue;
+    if (!mirrorFound && primary && sameCounters(primary, usage) && [...usage.ids].every(([kind, id]) => primary.ids.get(kind) === id)) {
+      mirrorFound = true;
+      continue;
+    }
+    attempts.push({ usage, ordinal: index + 1 });
+  }
+  return attempts.filter((attempt) => attempt.usage);
+}
+function parseGeneration(idx, blob, personal) {
+  const root = fields(blob, [1, 2]);
+  const chatModel = firstBytes(root, 1);
+  if (!chatModel) throw new Error("Antigravity generation metadata is missing a model record");
+  const values = fields(chatModel, [3, 4, 9, 17, 19, 21]);
+  const timing = fields(firstBytes(values, 9), [4]);
+  return {
+    idx,
+    model: (personal ? personalModelName : modelName)(values, 19, 21),
+    modelId: uint(values, 3),
+    timestamp: timestamp(firstBytes(timing, 4)),
+    linkedSteps: stepIndexes(root),
+    attempts: parseAttempts(values, 4, 17, personal)
+  };
+}
+function parseStep(idx, blob, personal) {
+  const values = fields(blob, [1, 8, 9, 24, 28]);
+  const attempts = parseAttempts(values, 9, 28, personal);
+  const model = fields(firstBytes(values, 24), [1, 7, 8, 12]);
+  return {
+    idx,
+    model: (personal ? personalModelName : modelName)(model, 12, 8),
+    modelId: uint(model, 1),
+    providerCode: uint(model, 7),
+    timestamp: timestamp(firstBytes(values, 1)) || timestamp(firstBytes(values, 8)),
+    attempts
+  };
+}
+function providerName(model, providerCode) {
+  if (model?.startsWith("gemini-")) return "Google";
+  if (model?.startsWith("claude-")) return "Anthropic";
+  if (model?.startsWith("gpt-")) return "OpenAI";
+  return GOOGLE_PROVIDERS.has(providerCode) ? "Google" : null;
+}
+function indexedValue(index, key, value) {
+  if (!index.has(key)) index.set(key, /* @__PURE__ */ new Set());
+  index.get(key).add(value);
+}
+function idKey(kind, id) {
+  return `${kind}:${id}`;
+}
+function identities(ids) {
+  return [...ids].map(([kind, id]) => idKey(kind, id));
+}
+function matchingIds(left, right) {
+  for (const kind of ["response", "provider"]) {
+    if (left.has(kind) && right.has(kind)) return left.get(kind) === right.get(kind);
+  }
+  return Boolean(left.get("message")) && left.get("message") === right.get("message");
+}
+function matchingAttempt(left, right, linked) {
+  if (!matchingIds(left.ids, right.ids)) return false;
+  return ["response", "provider"].some((kind) => left.ids.has(kind) && right.ids.has(kind)) || linked && sameCounters(left, right);
+}
+function conflictingProviderIds(left, right) {
+  for (const kind of ["response", "provider"]) {
+    if (left.has(kind) && right.has(kind)) return left.get(kind) !== right.get(kind);
+  }
+  return false;
+}
+function isIndexMirror(left, right) {
+  const conflicting = [...left.ids].some(([kind, id]) => right.ids.has(kind) && right.ids.get(kind) !== id);
+  return !conflicting && sameCounters(left, right);
+}
+function makeCall({
+  row,
+  usage,
+  models,
+  startedAt,
+  timestampRank,
+  ids,
+  location,
+  generation,
+  relatedModel,
+  personal,
+  ordinal
+}) {
+  const modelId2 = usage.modelId || row.modelId;
+  const explicitModel = !modelId2 || !row.modelId || modelId2 === row.modelId ? row.model : null;
+  const namedModel = explicitModel || relatedModel || models.get(modelId2) || LEGACY_MODELS.get(modelId2);
+  const provider = providerName(namedModel, usage.providerCode || row.providerCode);
+  const model = namedModel || (modelId2 && (provider || personal) ? `antigravity-model-${modelId2}` : null);
+  return {
+    ids,
+    location,
+    generation,
+    timestampRank,
+    modelRank: explicitModel ? 3 : namedModel ? 2 : model ? 1 : 0,
+    model,
+    provider,
+    startedAt,
+    ...personal ? { modelId: modelId2, ordinal } : {},
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    cacheReadTokens: usage.cacheReadTokens,
+    cacheWriteTokens: usage.cacheWriteTokens,
+    reasoningTokens: usage.reasoningTokens,
+    totalTokens: usage.totalTokens
+  };
+}
+function earliestTimestamp(timestamps) {
+  return timestamps.filter(Boolean).sort()[0] || null;
+}
+function callsFromRows(generations, steps, conversationKey, personal = false) {
+  const stepCalls = /* @__PURE__ */ new Map();
+  const stepIds = /* @__PURE__ */ new Map();
+  const stepTimes = /* @__PURE__ */ new Map();
+  const models = /* @__PURE__ */ new Map();
+  for (const row of [...generations, ...steps]) {
+    if (row.model && row.modelId && !models.has(row.modelId)) models.set(row.modelId, row.model);
+  }
+  for (const row of steps) {
+    if (row.timestamp) stepTimes.set(row.idx, row.timestamp);
+    for (const attempt of row.attempts) {
+      const record = { row, ...attempt };
+      indexedValue(stepCalls, row.idx, record);
+      for (const id of identities(attempt.usage.ids)) indexedValue(stepIds, id, record);
+    }
+  }
+  const matchedSteps = /* @__PURE__ */ new Set();
+  const calls = [];
+  for (const row of generations) {
+    const linkedSteps = personal && !row.linkedSteps.length ? [row.idx] : row.linkedSteps;
+    const linked = linkedSteps.flatMap((index) => [...stepCalls.get(index) || []]);
+    const linkedTime = earliestTimestamp(linkedSteps.map((idx) => stepTimes.get(idx)));
+    for (const { usage, ordinal } of row.attempts) {
+      const related = new Set(
+        identities(usage.ids).flatMap((id) => [...stepIds.get(id) || []]).filter((step) => matchingAttempt(usage, step.usage, linkedSteps.includes(step.row.idx)))
+      );
+      for (const step of linked) {
+        if (step.ordinal === ordinal && isIndexMirror(usage, step.usage)) related.add(step);
+      }
+      const ids = new Map(usage.ids);
+      const matched = [];
+      for (const step of related) {
+        if (conflictingProviderIds(ids, step.usage.ids)) continue;
+        matched.push(step);
+        matchedSteps.add(step);
+        for (const [kind, id] of step.usage.ids) if (!ids.has(kind)) ids.set(kind, id);
+      }
+      const matchTime = earliestTimestamp(matched.map(({ row: step }) => step.timestamp));
+      const startedAt = row.timestamp || matchTime || linkedTime;
+      const location = ordinal === 0 && linkedSteps.length ? `step:${conversationKey}:${linkedSteps.reduce((min, idx) => Math.min(min, idx))}:0` : `generation:${conversationKey}:${row.idx}:${ordinal}`;
+      const relatedModel = matched.find(({ row: step }) => step.model && (personal ? !usage.modelId || !step.modelId || step.modelId === usage.modelId : step.modelId && step.modelId === usage.modelId))?.row.model;
+      const measuredUsage = personal ? matched.reduce((best, step) => step.usage.totalTokens > best.totalTokens ? step.usage : best, usage) : usage;
+      calls.push(makeCall({
+        row,
+        usage: measuredUsage,
+        models,
+        startedAt,
+        ids,
+        location,
+        generation: true,
+        relatedModel,
+        personal,
+        ordinal,
+        timestampRank: row.timestamp ? 3 : matchTime ? 2 : linkedTime ? 1 : 0
+      }));
+    }
+  }
+  for (const attempts of stepCalls.values()) {
+    for (const step of attempts) {
+      if (matchedSteps.has(step)) continue;
+      const { row, usage, ordinal } = step;
+      calls.push(makeCall({
+        row,
+        usage,
+        models,
+        startedAt: row.timestamp,
+        ids: usage.ids,
+        personal,
+        ordinal,
+        location: `step:${conversationKey}:${row.idx}:${ordinal}`,
+        generation: false,
+        timestampRank: row.timestamp ? 2 : 0
+      }));
+    }
+  }
+  return calls;
+}
+function compareCalls(left, right) {
+  return right.ids.size - left.ids.size || Number(right.generation) - Number(left.generation) || right.timestampRank - left.timestampRank || right.modelRank - left.modelRank || right.totalTokens - left.totalTokens || left.location.localeCompare(right.location) || (left.file?.localeCompare(right.file) ?? 0);
+}
+function canMergeCall(group, call, personal) {
+  if (group.model.provider && call.provider && group.model.provider !== call.provider) return false;
+  if (group.ids.has("response") && call.ids.has("response")) {
+    return group.ids.get("response") === call.ids.get("response");
+  }
+  if (group.ids.has("provider") && call.ids.has("provider")) {
+    return group.ids.get("provider") === call.ids.get("provider");
+  }
+  if (personal && !group.files.has(call.file) && group.counts.ordinal === call.ordinal && call.startedAt && group.time.startedAt === call.startedAt && matchingIds(group.ids, call.ids) && sameCounters(group.counts, call)) return true;
+  return group.locations.has(call.location) && sameCounters(group.counts, call) && (group.ids.size === 0 || call.ids.size === 0 || matchingIds(group.ids, call.ids));
+}
+function groupCalls(calls, personal = false) {
+  const index = /* @__PURE__ */ new Map();
+  const groups = [];
+  for (const call of calls.sort(compareCalls)) {
+    const keys = [...identities(call.ids), call.location];
+    const candidates = new Set(keys.flatMap((key) => [...index.get(key) || []]));
+    let group = [...candidates].find((candidate) => canMergeCall(candidate, call, personal));
+    if (!group) {
+      group = { ids: /* @__PURE__ */ new Map(), locations: /* @__PURE__ */ new Set(), counts: call, time: call, model: call };
+      if (personal) group.files = /* @__PURE__ */ new Set();
+      groups.push(group);
+    }
+    if (personal) group.files.add(call.file);
+    for (const [kind, id] of call.ids) if (!group.ids.has(kind)) group.ids.set(kind, id);
+    group.locations.add(call.location);
+    for (const key of keys) indexedValue(index, key, group);
+    const current = group.counts;
+    const betterCounts = personal ? call.totalTokens > current.totalTokens : call.generation && !current.generation || call.generation === current.generation && call.totalTokens > current.totalTokens;
+    if (betterCounts) {
+      group.counts = call;
+    }
+    const timing = group.time;
+    if (call.timestampRank > timing.timestampRank || call.timestampRank === timing.timestampRank && call.startedAt < timing.startedAt) {
+      group.time = call;
+    }
+    const modelAttribute = personal ? "model" : "provider";
+    if (call[modelAttribute] && (!group.model[modelAttribute] || call.modelRank > group.model.modelRank)) {
+      group.model = call;
+    }
+  }
+  return groups;
+}
+function deduplicateCalls(calls, now) {
+  const recentFrom = now.getTime() - ANTIGRAVITY_RETENTION_DAYS * 864e5;
+  const events = [];
+  let unattributedCalls = 0;
+  let excludedCalls = 0;
+  for (const group of groupCalls(calls)) {
+    const startedAt = group.time.startedAt;
+    const time = Date.parse(startedAt);
+    if (Number.isFinite(time) && time < recentFrom) continue;
+    const { model, provider } = group.model;
+    if (provider === "Anthropic" || provider === "OpenAI") {
+      excludedCalls += 1;
+      continue;
+    }
+    const responseId = group.ids.get("response");
+    if (!startedAt || !model?.startsWith("gemini-") || provider !== "Google" || !responseId || time > now.getTime()) {
+      unattributedCalls += 1;
+      continue;
+    }
+    const digest2 = createHash("sha256").update(`antigravity
+response:${responseId}`).digest("hex");
+    const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens, totalTokens } = group.counts;
+    events.push({
+      eventId: `agy-${digest2}`,
+      source: ANTIGRAVITY_SOURCE,
+      provider,
+      model,
+      startedAt,
+      inputTokens,
+      outputTokens,
+      cacheReadTokens,
+      cacheWriteTokens,
+      reasoningTokens,
+      totalTokens
+    });
+  }
+  events.sort((left, right) => left.startedAt.localeCompare(right.startedAt) || left.eventId.localeCompare(right.eventId));
+  return { events, unattributedCalls, excludedCalls };
+}
+function* executableCandidates(name, directories2) {
+  const paths = new Set(directories2.filter(Boolean).map((directory) => path.resolve(directory, name)));
+  for (const candidate of paths) {
+    try {
+      accessSync(candidate, constants.X_OK);
+      yield candidate;
+    } catch {
+    }
+  }
+}
+function cliName(name) {
+  return process.platform === "win32" ? `${name}.exe` : name;
+}
+function cliCandidates(name, directories2 = []) {
+  return executableCandidates(cliName(name), [
+    ...directories2,
+    ...(process.env.PATH || "").split(path.delimiter)
+  ]);
+}
+async function sqliteRuntime({ sqliteOnly = false, nativeOnly = false } = {}) {
+  if (!sqliteOnly) {
+    try {
+      const { DatabaseSync } = await import("node:sqlite");
+      const database = new DatabaseSync(":memory:");
+      try {
+        const [row] = database.prepare("SELECT 1 AS ok").iterate();
+        if (row?.ok === 1) {
+          return { mode: "node:sqlite", DatabaseSync };
+        }
+      } finally {
+        database.close();
+      }
+    } catch {
+    }
+  }
+  if (!nativeOnly) {
+    const configured = process.env.TOKEN_USAGE_SQLITE_PATH;
+    const preferred = configured && path.isAbsolute(configured) && path.basename(configured).toLowerCase() === cliName("sqlite3") ? path.dirname(configured) : null;
+    for (const sqlite of cliCandidates("sqlite3", [preferred, path.dirname(process.execPath)])) {
+      const probe = spawnSync(sqlite, ["-init", devNull, "-batch", "-readonly", ":memory:", "SELECT 1;"], {
+        encoding: "utf8",
+        timeout: 2e3,
+        windowsHide: true
+      });
+      if (probe.status === 0 && probe.stdout?.trim() === "1") return { mode: "sqlite3", sqlite };
+    }
+  }
+  return { mode: null };
+}
+async function antigravitySqliteRuntime(options) {
+  const runtime = await sqliteRuntime(options);
+  return { mode: runtime.mode, executable: runtime.sqlite ?? null };
+}
+function usageQuery(withGeneration, withSteps, text = false) {
+  const maxBytes = text ? MAX_SQLITE_CLI_METADATA_BYTES : MAX_METADATA_BYTES;
+  const project = (column) => {
+    const projection = text ? `hex(${column})` : column;
+    return `CASE WHEN typeof(${column})='blob' AND length(${column})=0 THEN '-' WHEN typeof(${column})='blob' AND length(${column})<=${maxBytes} THEN ${projection} END`;
+  };
+  const index = "CASE WHEN typeof(idx)='integer' THEN idx END AS idx";
+  const generation = `SELECT 0 AS kind, ${index}, ${project("data")} AS blob FROM gen_metadata`;
+  const steps = `SELECT 1 AS kind, ${index}, ${project("metadata")} AS blob FROM steps WHERE metadata IS NOT NULL`;
+  return `${[withGeneration && generation, withSteps && steps].filter(Boolean).join(" UNION ALL ")} ORDER BY kind, idx;`;
+}
+var USAGE_TABLE_QUERY = "SELECT lower(name) AS name FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE IN ('gen_metadata','steps');";
+var SQLITE_READ_PRAGMAS = "PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;";
+function queryNative(runtime, filePath, visit) {
+  const database = new runtime.DatabaseSync(filePath, { readOnly: true });
+  try {
+    database.exec(`${SQLITE_READ_PRAGMAS} PRAGMA busy_timeout=1500; BEGIN;`);
+    const tables = new Set(database.prepare(USAGE_TABLE_QUERY).all().map(({ name }) => name));
+    if (!tables.size) return false;
+    const query = usageQuery(tables.has("gen_metadata"), tables.has("steps"));
+    for (const row of database.prepare(query).iterate()) visit(row);
+    return true;
+  } finally {
+    database.close();
+  }
+}
+function sqliteCliQuery(runtime, filePath, query) {
+  const result = spawnSync(runtime.sqlite, [
+    "-init",
+    devNull,
+    "-batch",
+    "-bail",
+    "-readonly",
+    "-noheader",
+    "-separator",
+    "	",
+    filePath,
+    `${SQLITE_READ_PRAGMAS} ${query}`
+  ], { encoding: "utf8", timeout: 8e3, maxBuffer: 128 * 1024 * 1024, windowsHide: true });
+  if (result.status !== 0) throw new Error("Antigravity SQLite metadata query failed");
+  return result.stdout;
+}
+function queryCli(runtime, filePath, visit) {
+  const tables = new Set(sqliteCliQuery(runtime, filePath, USAGE_TABLE_QUERY).trim().split(/\r?\n/));
+  const hasGeneration = tables.has("gen_metadata");
+  const hasSteps = tables.has("steps");
+  if (!hasGeneration && !hasSteps) return false;
+  const query = usageQuery(hasGeneration, hasSteps, true);
+  for (const line of sqliteCliQuery(runtime, filePath, query).split(/\r?\n/)) {
+    if (!line) continue;
+    const [kind, idx, blob] = line.split("	");
+    visit({ kind: Number(kind), idx: /^-?\d+$/.test(idx) ? Number(idx) : NaN, blob });
+  }
+  return true;
+}
+var PROFILE_ID = /^[a-f0-9]{64}$/;
+var SQLITE_FILE = /\.(?:db|sqlite3?)$/i;
+var LEGACY_CONVERSATION_FILE = /\.(?:pb|jsonl?)(?:\.gz)?$/i;
+var SQLITE_WAL_FILE = /\.(?:db|sqlite3?)-wal$/i;
+function t3AntigravityBase(homeDir) {
+  return path.join(homeDir, ".t3", "userdata", "providers", "antigravity");
+}
+function t3AntigravityDirectory(homeDir, profileId) {
+  if (!PROFILE_ID.test(profileId || "")) throw new Error("T3 Antigravity \u5B9E\u4F8B\u6807\u8BC6\u65E0\u6548");
+  return path.join(t3AntigravityBase(homeDir), profileId);
+}
+function emptyConversations(errors = 0) {
+  return { found: false, files: [], unsupported: [], errors };
+}
+function isWithinDirectory(directory, base) {
+  const relative = path.relative(base, directory);
+  return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+function isSameOrWithinDirectory(directory, base) {
+  return directory === base || isWithinDirectory(directory, base);
+}
+function overlapsAnyDirectory(target, bases) {
+  return bases.some(
+    (base) => Boolean(base) && (isSameOrWithinDirectory(target, base) || isWithinDirectory(base, target))
+  );
+}
+async function existingRealpath(target) {
+  try {
+    return await realpath(target);
+  } catch {
+    return null;
+  }
+}
+function standardStoragePaths(homeDir) {
+  const gemini2 = path.join(homeDir, ".gemini");
+  return [
+    ["desktop", gemini2, "antigravity"],
+    ["desktop", gemini2, "antigravity-ide"],
+    ["desktop", path.join(homeDir, ".config"), "antigravity"],
+    ["cli", gemini2, "antigravity-cli"],
+    ["cli", gemini2, "antigravity-acp"]
+  ];
+}
+async function t3ProfileIds(homeDir) {
+  try {
+    const entries = await readdir(t3AntigravityBase(homeDir), { withFileTypes: true });
+    return entries.filter((entry) => PROFILE_ID.test(entry.name)).map((entry) => entry.name).sort();
+  } catch {
+    return [];
+  }
+}
+async function forbiddenRelocationBases(homeDir, { excludeProfileId = null, excludeStandard = false } = {}) {
+  const candidates = [t3AntigravityBase(homeDir)];
+  const backupPath = path.join(homeDir, ".gemini", "antigravity-backup");
+  if (excludeStandard) {
+    candidates.push(backupPath);
+  } else {
+    candidates.push(
+      path.join(homeDir, ".gemini"),
+      path.join(homeDir, ".config", "antigravity"),
+      backupPath,
+      ...standardStoragePaths(homeDir).map(([, base, storage]) => path.join(base, storage))
+    );
+  }
+  for (const id of await t3ProfileIds(homeDir)) {
+    if (excludeProfileId && id === excludeProfileId) continue;
+    candidates.push(path.join(t3AntigravityBase(homeDir), id, "antigravity-acp"));
+  }
+  const resolved = await Promise.all(candidates.map(existingRealpath));
+  return [...new Set(resolved.filter(Boolean))];
+}
+async function inspectConversations(base, storage, { allowRelocatedStorage = false, getForbiddenBases = null } = {}) {
+  const inventory = emptyConversations();
+  let root;
+  let rootExists = false;
+  try {
+    const realBase = await realpath(base);
+    const storagePath = path.join(realBase, storage);
+    let realStorage;
+    try {
+      const storageStat = await lstat(storagePath);
+      rootExists = true;
+      if (storageStat.isSymbolicLink()) {
+        if (!allowRelocatedStorage) return emptyConversations(1);
+        realStorage = await realpath(storagePath);
+        if (!(await lstat(realStorage)).isDirectory() || path.dirname(realStorage) === realStorage) {
+          return emptyConversations(1);
+        }
+        if (isSameOrWithinDirectory(realBase, realStorage)) return emptyConversations(1);
+        if (!isWithinDirectory(realStorage, realBase)) {
+          const forbiddenBases = getForbiddenBases ? await getForbiddenBases() : [];
+          if (overlapsAnyDirectory(realStorage, forbiddenBases)) return emptyConversations(1);
+        }
+      } else if (storageStat.isDirectory()) {
+        realStorage = await realpath(storagePath);
+        if (!isWithinDirectory(realStorage, realBase)) return emptyConversations(1);
+      } else {
+        return emptyConversations(1);
+      }
+    } catch (error) {
+      return emptyConversations(Number(rootExists || error.code !== "ENOENT"));
+    }
+    rootExists = false;
+    const designated = path.join(realStorage, "conversations");
+    try {
+      const designatedStat = await lstat(designated);
+      rootExists = true;
+      if (designatedStat.isSymbolicLink() || !designatedStat.isDirectory()) return emptyConversations(1);
+      root = await realpath(designated);
+      if (!isWithinDirectory(root, realStorage)) return emptyConversations(1);
+    } catch (error) {
+      return emptyConversations(Number(rootExists || error.code !== "ENOENT"));
+    }
+  } catch (error) {
+    return emptyConversations(Number(error.code !== "ENOENT"));
+  }
+  const pending = [root];
+  while (pending.length) {
+    const directory = pending.pop();
+    let entries;
+    try {
+      entries = await readdir(directory, { withFileTypes: true });
+      inventory.found = true;
+    } catch {
+      inventory.errors += 1;
+      continue;
+    }
+    const databaseNames = new Set(entries.filter((entry) => entry.isFile() && SQLITE_FILE.test(entry.name)).map((entry) => entry.name));
+    for (const entry of entries) {
+      const filePath = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        pending.push(filePath);
+      } else if (entry.isSymbolicLink()) {
+        inventory.errors += 1;
+      } else if (entry.isFile()) {
+        if (databaseNames.has(entry.name)) inventory.files.push(filePath);
+        else if (LEGACY_CONVERSATION_FILE.test(entry.name)) inventory.unsupported.push(filePath);
+        else if (SQLITE_WAL_FILE.test(entry.name) && !databaseNames.has(entry.name.replace(/-wal$/i, ""))) inventory.unsupported.push(filePath);
+      }
+    }
+  }
+  return inventory;
+}
+function hasConversations({ files, unsupported }) {
+  return files.length > 0 || unsupported.length > 0;
+}
+async function inspectT3Profile(homeDir, profileId) {
+  const directory = t3AntigravityDirectory(homeDir, profileId);
+  try {
+    if (!(await lstat(directory)).isDirectory()) return emptyConversations(1);
+  } catch (error) {
+    return emptyConversations(Number(error.code !== "ENOENT"));
+  }
+  return inspectConversations(directory, "antigravity-acp", {
+    allowRelocatedStorage: true,
+    getForbiddenBases: () => forbiddenRelocationBases(homeDir, { excludeProfileId: profileId })
+  });
+}
+async function discoverT3Profiles(homeDir) {
+  let entries;
+  try {
+    entries = await readdir(t3AntigravityBase(homeDir), { withFileTypes: true });
+  } catch (error) {
+    return { profiles: [], errors: Number(error.code !== "ENOENT") };
+  }
+  const profileIds = entries.filter((entry) => PROFILE_ID.test(entry.name)).map((entry) => entry.name).sort();
+  const profiles = [];
+  let errors = 0;
+  for (const id of profileIds) {
+    const inventory = await inspectT3Profile(homeDir, id);
+    errors += inventory.errors;
+    if (hasConversations(inventory)) profiles.push({ id, inventory });
+  }
+  return { profiles, errors };
+}
+async function listAntigravityT3Profiles(homeDir) {
+  const { profiles } = await discoverT3Profiles(homeDir);
+  return profiles.map(({ id }) => id);
+}
+async function selectedLoginEmail(homeDir, selected, scope) {
+  try {
+    let profileId = selected;
+    const sources = [];
+    if (!profileId && scope !== "default") {
+      const selection = await antigravitySourceSelection(homeDir);
+      if (selection?.required) return null;
+      if (!selection?.hasDefault && selection?.profiles?.length === 1) profileId = selection.profiles[0];
+    }
+    if (profileId) {
+      sources.push(t3QuotaSource(t3AntigravityDirectory(homeDir, profileId)));
+    } else {
+      const active = [];
+      for (const [, base, storage] of standardStoragePaths(homeDir)) {
+        const directory = path.join(base, storage);
+        if (lstatSync(path.join(directory, "conversations"), { throwIfNoEntry: false })) active.push(directory);
+      }
+      if (!active.length || lstatSync(
+        path.join(homeDir, ".gemini", "antigravity-unified-session"),
+        { throwIfNoEntry: false }
+      )) return null;
+      const name = "antigravity-oauth-token";
+      for (const directory of active) {
+        if (await realpath(directory) !== path.join(await realpath(homeDir), path.relative(homeDir, directory))) return null;
+        if ([name + "-unified", name + "-unified-session"].some((file) => lstatSync(path.join(directory, file), { throwIfNoEntry: false }))) return null;
+        sources.push({ directory, name });
+      }
+    }
+    const emails = /* @__PURE__ */ new Set();
+    for (const source of sources) {
+      if (!source) return null;
+      const file = path.join(source.directory, source.name);
+      const stat4 = await lstat(file);
+      if (!stat4.isFile() || stat4.size > 65536) return null;
+      const email = JSON.parse(readFileSync(file, "utf8")).id_token_email;
+      if (typeof email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(email.trim())) return null;
+      emails.add(email.trim().toLowerCase());
+    }
+    return emails.size === 1 ? emails.values().next().value : null;
+  } catch {
+    return null;
+  }
+}
+async function compareFamilyLogin(homeDir, selected, scope, binding) {
+  const email = await selectedLoginEmail(homeDir, selected, scope);
+  if (!email) return "unavailable";
+  const value = createHash("sha256").update(binding.bindingId + "\n" + email).digest("hex");
+  return value === binding.expectedDigest ? "matched" : "mismatch";
+}
+async function matchFamilyRoster(homeDir, selected, scope, offer) {
+  if (typeof offer?.id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(offer.id) || typeof offer.salt !== "string" || !/^[a-f0-9]{64}$/.test(offer.salt) || !Array.isArray(offer.choices) || !offer.choices.length || offer.choices.length > 6 || new Set(offer.choices).size !== offer.choices.length || !offer.choices.every((item) => typeof item === "string" && /^[a-f0-9]{64}$/.test(item))) return null;
+  const email = await selectedLoginEmail(homeDir, selected, scope);
+  if (!email) return { state: "unavailable" };
+  const digest2 = (kind) => createHash("sha256").update(kind + "\n" + offer.salt + "\n" + email).digest("hex");
+  if (!offer.choices.includes(digest2("candidate"))) return { state: "outside" };
+  return { state: "matched", reply: { id: offer.id, proof: digest2("confirm") } };
+}
+function matchesLogin(bytes, digest2) {
+  const email = JSON.parse(bytes.toString("utf8")).id_token_email;
+  return typeof email === "string" && email.trim().length > 0 && createHash("sha256").update(email.trim().toLowerCase()).digest("hex") === digest2;
+}
+async function verifyCombinedLogin(homeDir, profileId, digest2) {
+  const rejected = new Error("Antigravity account or source verification failed. Upload blocked.");
+  try {
+    if (!PROFILE_ID.test(digest2 || "")) throw rejected;
+    const profile = path.join(t3AntigravityDirectory(homeDir, profileId), "antigravity-acp");
+    const cli = path.join(homeDir, ".gemini", "antigravity-cli");
+    const marker = path.join(homeDir, ".gemini", "antigravity-unified-session");
+    const token = path.join(profile, "antigravity-oauth-token");
+    if (await realpath(profile) !== profile || await realpath(cli) !== cli || !(await lstat(marker)).isFile() || !(await lstat(token)).isFile() || t3QuotaSource(path.dirname(profile))?.name !== "antigravity-oauth-token" || !matchesLogin(readFileSync(token), digest2)) throw rejected;
+    for (const name of ["antigravity-oauth-token", "antigravity-oauth-token-unified"]) {
+      if (lstatSync(path.join(cli, name), { throwIfNoEntry: false })) throw rejected;
+    }
+    const result = spawnSync(
+      "/usr/bin/secret-tool",
+      ["lookup", "service", "gemini", "username", "antigravity-unified"],
+      { timeout: 5e3, maxBuffer: 65536, stdio: ["ignore", "pipe", "ignore"] }
+    );
+    if (result.status !== 0 || !matchesLogin(result.stdout, digest2)) throw rejected;
+  } catch {
+    throw rejected;
+  }
+}
+async function discoverCombined(homeDir, profileId) {
+  const profile = t3AntigravityDirectory(homeDir, profileId);
+  const [t3, cli] = await Promise.all([
+    inspectConversations(profile, "antigravity-acp"),
+    inspectConversations(path.join(homeDir, ".gemini"), "antigravity-cli")
+  ]);
+  if (!t3.files.length || !cli.files.length || t3.errors || cli.errors) {
+    throw new Error("Both Antigravity sources must be readable.");
+  }
+  return {
+    roots: { t3: true, cli: true },
+    files: [.../* @__PURE__ */ new Set([...t3.files, ...cli.files])],
+    unsupported: [...t3.unsupported, ...cli.unsupported],
+    errors: 0,
+    scope: "t3+cli",
+    t3Candidates: 1,
+    profileRequired: false,
+    sourceFiles: { t3: t3.files.length, cli: cli.files.length }
+  };
+}
+async function discoverDatabases(homeDir, t3Profile, scope) {
+  if (scope === "t3+cli") return discoverCombined(homeDir, t3Profile);
+  const defaultOnly = scope === "default";
+  if (t3Profile) {
+    if (defaultOnly) throw new Error("Antigravity source selection is ambiguous");
+    const inventory = await inspectT3Profile(homeDir, t3Profile);
+    return {
+      ...inventory,
+      roots: { t3: inventory.found },
+      scope: "t3",
+      t3Candidates: Number(hasConversations(inventory)),
+      profileRequired: false
+    };
+  }
+  const gemini2 = path.join(homeDir, ".gemini");
+  const locations = standardStoragePaths(homeDir);
+  const standardForbidden = () => forbiddenRelocationBases(homeDir, { excludeStandard: true });
+  const [inventories, backup, t3] = await Promise.all([
+    Promise.all(locations.map(
+      ([, base, storage]) => inspectConversations(base, storage, {
+        allowRelocatedStorage: true,
+        getForbiddenBases: standardForbidden
+      })
+    )),
+    inspectConversations(gemini2, "antigravity-backup"),
+    defaultOnly ? { profiles: [], errors: 0 } : discoverT3Profiles(homeDir)
+  ]);
+  const roots = { desktop: false, cli: false };
+  const files = /* @__PURE__ */ new Set();
+  const unsupported = new Set(backup.unsupported);
+  let defaultErrors = 0;
+  for (const [index, inventory] of inventories.entries()) {
+    const scope2 = locations[index][0];
+    roots[scope2] ||= inventory.found;
+    defaultErrors += inventory.errors;
+    for (const file of inventory.files) files.add(file);
+    for (const file of inventory.unsupported) unsupported.add(file);
+  }
+  const defaultActive = inventories.some(hasConversations);
+  for (const file of backup.files) {
+    if (!files.has(file)) unsupported.add(file);
+  }
+  const { profiles } = t3;
+  const t3Candidates = profiles.length;
+  const profileRequired = t3Candidates > 1 || defaultActive && t3Candidates > 0;
+  const selection = { hasDefault: defaultActive, profiles: profiles.map(({ id }) => id), required: profileRequired };
+  if (!defaultActive && !defaultErrors && !t3.errors && t3Candidates === 1) {
+    const { inventory } = profiles[0];
+    return {
+      ...inventory,
+      roots: { t3: true },
+      scope: "t3",
+      t3Candidates,
+      profileRequired,
+      selection,
+      unsupported: [.../* @__PURE__ */ new Set([...unsupported, ...inventory.unsupported])],
+      errors: inventory.errors + backup.errors
+    };
+  }
+  return {
+    files: [...files],
+    roots,
+    unsupported: [...unsupported],
+    scope: !defaultActive && (profileRequired || t3.errors || t3Candidates > 0) ? null : "default",
+    errors: defaultErrors + backup.errors + t3.errors,
+    t3Candidates,
+    profileRequired,
+    selection
+  };
+}
+async function antigravitySourceSelection(homeDir) {
+  const { selection } = await discoverDatabases(homeDir);
+  return selection;
+}
+function scanState({
+  profileRequired,
+  files,
+  sqlite,
+  supportedFiles,
+  failedFiles,
+  unsupportedFiles,
+  unsupportedSessions,
+  invalidRows,
+  unattributedCalls
+}) {
+  if (profileRequired) return "profile_required";
+  if (files && !sqlite) return "sqlite_unavailable";
+  if (failedFiles || invalidRows || unattributedCalls) return "partial";
+  if (supportedFiles) return unsupportedFiles || unsupportedSessions ? "partial" : "complete";
+  return unsupportedFiles || unsupportedSessions ? "unsupported" : "no_source";
+}
+function decodeUsageRow(row, personal = false) {
+  if (row.blob === "-") return null;
+  if (!row.blob || !Number.isSafeInteger(row.idx)) throw new Error("Invalid Antigravity metadata row");
+  const blob = typeof row.blob === "string" ? Buffer.from(row.blob, "hex") : Buffer.from(row.blob.buffer, row.blob.byteOffset, row.blob.byteLength);
+  return row.kind === 0 ? parseGeneration(row.idx, blob, personal) : parseStep(row.idx, blob, personal);
+}
+async function readAntigravityUsage({ homeDir, now, sqliteOnly = false, t3Profile, scope: requestedScope }) {
+  const discovery = await discoverDatabases(homeDir, t3Profile, requestedScope);
+  const { files, roots, errors, unsupported, scope, t3Candidates, profileRequired } = discovery;
+  const runtime = await sqliteRuntime({ sqliteOnly });
+  const calls = [];
+  let failedFiles = errors;
+  let supportedFiles = 0;
+  let unsupportedFiles = 0;
+  let invalidRows = 0;
+  const verifiedConversations = /* @__PURE__ */ new Set();
+  if (runtime.mode) {
+    const query = runtime.DatabaseSync ? queryNative : queryCli;
+    for (const filePath of files.sort()) {
+      const generations = [];
+      const steps = [];
+      try {
+        const exists = query(runtime, filePath, (row) => {
+          try {
+            const metadata = decodeUsageRow(row);
+            if (metadata) (row.kind === 0 ? generations : steps).push(metadata);
+          } catch {
+            invalidRows += 1;
+          }
+        });
+        if (exists) {
+          supportedFiles += 1;
+          if (generations.length || steps.length) verifiedConversations.add(filePath.replace(SQLITE_FILE, ""));
+        } else {
+          unsupportedFiles += 1;
+        }
+      } catch {
+        failedFiles += 1;
+        continue;
+      }
+      const conversation = path.basename(filePath).replace(SQLITE_FILE, "");
+      for (const call of callsFromRows(generations, steps, conversation)) calls.push(call);
+    }
+  }
+  const { events, unattributedCalls, excludedCalls } = deduplicateCalls(calls, now || /* @__PURE__ */ new Date());
+  const coverage = {
+    ...discovery.sourceFiles ? { sourceFiles: discovery.sourceFiles } : {},
+    roots,
+    sqlite: runtime.mode,
+    scope,
+    files: files.length,
+    supportedFiles,
+    failedFiles,
+    unsupportedFiles,
+    unsupportedSessions: unsupported.filter((filePath) => !LEGACY_CONVERSATION_FILE.test(filePath) || !verifiedConversations.has(filePath.replace(LEGACY_CONVERSATION_FILE, ""))).length,
+    invalidRows,
+    unattributedCalls,
+    excludedCalls,
+    t3Candidates
+  };
+  const state = scanState({ ...coverage, profileRequired });
+  return { events, ...coverage, state, complete: state === "complete" };
+}
+var PERSONAL_STORAGE = /^antigravity(?:-(?:cli|ide|acp))?(?:[-_.](?:archive|backup|old|snapshot|\d{4})(?:[-_.].*)?)?$/i;
+var CONVERSATION_STORAGE = /^(?:conversations|archived[-_]conversations)(?:[-_.].+)?$/i;
+var ARCHIVE_STORAGE = /^(?:archive|backup)s?$/i;
+async function discoverPersonalDatabases(home, failedSources) {
+  const files = /* @__PURE__ */ new Map();
+  const legacy = /* @__PURE__ */ new Map();
+  const sidecars = /* @__PURE__ */ new Map();
+  const visited = /* @__PURE__ */ new Set();
+  const uid = process.getuid?.();
+  async function resolve(candidate, source, directory) {
+    let exists = false;
+    try {
+      let details = await lstat(candidate);
+      exists = true;
+      const linked = details.isSymbolicLink();
+      const target = linked || directory ? await realpath(candidate) : candidate;
+      if (linked) details = await lstat(target);
+      if (linked && uid !== void 0 && details.uid !== uid || directory && (!details.isDirectory() || isSameOrWithinDirectory(home, target) || linked && isSameOrWithinDirectory(path.dirname(candidate), target)) || !directory && !details.isFile()) {
+        failedSources.add(source);
+        return null;
+      }
+      return target;
+    } catch (error) {
+      if (exists || error.code !== "ENOENT") failedSources.add(source);
+      return null;
+    }
+  }
+  async function entries(directory, source) {
+    try {
+      return await readdir(directory, { withFileTypes: true });
+    } catch {
+      failedSources.add(source);
+      return [];
+    }
+  }
+  async function scanConversations(candidate, source) {
+    const pending = [candidate];
+    while (pending.length) {
+      const current = pending.pop();
+      const directory = await resolve(current, source, true);
+      if (!directory) {
+        failedSources.add(source);
+        continue;
+      }
+      if (visited.has(directory)) continue;
+      visited.add(directory);
+      const found = await entries(directory, source);
+      for (const item of found) {
+        const location = path.join(directory, item.name);
+        if (item.isDirectory()) {
+          pending.push(location);
+        } else if (SQLITE_FILE.test(item.name)) {
+          const file = await resolve(location, source, false);
+          if (!file || !SQLITE_FILE.test(file)) failedSources.add(source);
+          else if (!files.has(file)) files.set(file, source);
+        } else if (LEGACY_CONVERSATION_FILE.test(item.name)) {
+          legacy.set(location, source);
+        } else if (SQLITE_WAL_FILE.test(item.name)) {
+          sidecars.set(location, source);
+        } else if (item.isSymbolicLink()) {
+          try {
+            if ((await stat(location)).isDirectory()) pending.push(location);
+          } catch {
+            failedSources.add(source);
+          }
+        }
+      }
+    }
+  }
+  async function scanStorage(directory, source) {
+    const storage = await resolve(directory, source, true);
+    if (!storage) {
+      failedSources.add(source);
+      return;
+    }
+    for (const item of await entries(storage, source)) {
+      if (CONVERSATION_STORAGE.test(item.name) || ARCHIVE_STORAGE.test(item.name)) {
+        const kind = item.name === "conversations" ? source : "archive";
+        await scanConversations(path.join(storage, item.name), kind);
+      }
+    }
+  }
+  const desktopContainers = [
+    [".gemini"],
+    [".config"],
+    ["Library", "Application Support"],
+    ["AppData", "Roaming"],
+    ["AppData", "Local"]
+  ];
+  for (const parts of desktopContainers) {
+    const directory = await resolve(path.join(home, ...parts), "desktop", true);
+    if (!directory) continue;
+    for (const item of await entries(directory, "desktop")) {
+      if (!PERSONAL_STORAGE.test(item.name)) continue;
+      const source = /(?:archive|backup|old|snapshot|\d{4})/i.test(item.name) ? "archive" : /-(?:cli|acp)$/i.test(item.name) ? "cli" : "desktop";
+      await scanStorage(path.join(directory, item.name), source);
+    }
+  }
+  const t3 = await resolve(t3AntigravityBase(home), "t3", true);
+  if (t3) {
+    for (const item of await entries(t3, "t3")) {
+      if (!item.isDirectory() && !item.isSymbolicLink()) continue;
+      const profile = await resolve(path.join(t3, item.name), "t3", true);
+      if (!profile) continue;
+      await scanStorage(profile, "t3");
+      for (const child of await entries(profile, "t3")) {
+        if (!child.isDirectory() && !child.isSymbolicLink() || CONVERSATION_STORAGE.test(child.name) || ARCHIVE_STORAGE.test(child.name)) continue;
+        await scanStorage(path.join(profile, child.name), "t3");
+      }
+    }
+  }
+  return { files, legacy, sidecars };
+}
+async function readPersonalAntigravity({ homeDir, now = Date.now(), emit }) {
+  const failedSources = /* @__PURE__ */ new Set();
+  let home;
+  try {
+    home = await realpath(homeDir);
+  } catch (error) {
+    if (error.code !== "ENOENT") failedSources.add("home");
+    return { files: 0, failedSources: [...failedSources] };
+  }
+  const { files, legacy, sidecars } = await discoverPersonalDatabases(home, failedSources);
+  const calls = [];
+  const verifiedFiles = /* @__PURE__ */ new Set();
+  const verifiedConversations = /* @__PURE__ */ new Set();
+  if (files.size) {
+    const runtime = await sqliteRuntime();
+    if (!runtime.mode) failedSources.add("sqlite");
+    const query = runtime.DatabaseSync ? queryNative : queryCli;
+    for (const [file, source] of files) {
+      if (!runtime.mode) break;
+      const generations = [];
+      const steps = [];
+      try {
+        const supported = query(runtime, file, (row) => {
+          try {
+            const metadata = decodeUsageRow(row, true);
+            if (metadata) (row.kind === 0 ? generations : steps).push(metadata);
+          } catch {
+            failedSources.add(source);
+          }
+        });
+        if (!supported) {
+          if ((await lstat(file)).size > 0) failedSources.add(source);
+          continue;
+        }
+        const conversation = path.basename(file).replace(SQLITE_FILE, "");
+        if (generations.length || steps.length) {
+          verifiedFiles.add(file.replace(SQLITE_FILE, ""));
+          verifiedConversations.add(conversation);
+        }
+        for (const call of callsFromRows(generations, steps, conversation, true)) {
+          calls.push({ ...call, file, source });
+        }
+      } catch {
+        failedSources.add(source);
+      }
+    }
+  }
+  for (const [file, source] of legacy) {
+    const stem = file.replace(LEGACY_CONVERSATION_FILE, "");
+    const name = path.basename(stem);
+    if (!verifiedFiles.has(stem) && !(/^[a-f0-9-]{36}$/i.test(name) && verifiedConversations.has(name))) failedSources.add(source);
+  }
+  for (const [file, source] of sidecars) {
+    const database = file.replace(/-wal$/i, "");
+    if (!files.has(database) && !await existingRealpath(database)) failedSources.add(source);
+  }
+  for (const group of groupCalls(calls, true)) {
+    const startedAt = group.time.startedAt;
+    if (!startedAt) {
+      failedSources.add(group.time.source);
+      continue;
+    }
+    if (Date.parse(startedAt) > now) continue;
+    const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens } = group.counts;
+    emit({
+      source: ANTIGRAVITY_SOURCE,
+      model: group.model.model || "antigravity-unknown",
+      startedAt,
+      inputTokens,
+      outputTokens,
+      cacheReadTokens,
+      cacheWriteTokens,
+      reasoningTokens
+    });
+  }
+  return { files: files.size, failedSources: [...failedSources].sort() };
+}
+function agyExecutable(homeDir) {
+  const directories2 = [path.join(homeDir, ".local", "bin")];
+  if (process.platform === "win32") {
+    const local = process.env.LOCALAPPDATA || path.join(homeDir, "AppData", "Local");
+    directories2.push(path.join(local, "agy", "bin"));
+  }
+  return cliCandidates("agy", directories2).next().value ?? null;
+}
+async function antigravityDoctor(homeDir, t3Profile, { scope } = {}) {
+  const { events, ...coverage } = await readAntigravityUsage({ homeDir, t3Profile, scope });
+  return { ...coverage, agy: Boolean(agyExecutable(homeDir)) };
+}
+function parseAntigravityQuota(value, observedAt = /* @__PURE__ */ new Date()) {
+  if (value?.status !== "SUCCESS" || value?.command?.name !== "usage") return null;
+  const groups = value?.command?.data?.groups;
+  if (!Array.isArray(groups) || Number.isNaN(observedAt.getTime())) return null;
+  const windows = /* @__PURE__ */ new Map();
+  for (const group of groups) {
+    const name = group?.name;
+    if (typeof name !== "string" || !/\bgemini\b/i.test(name) || !/^[a-z0-9][a-z0-9 .()+&/-]{0,47}$/i.test(name) || !Array.isArray(group.buckets)) continue;
+    for (const bucket of group.buckets) {
+      const window = bucket?.window;
+      const remainingFraction = bucket?.remaining_fraction;
+      if (typeof window !== "string" || !/^[a-z0-9][a-z0-9_-]{0,31}$/i.test(window) || typeof remainingFraction !== "number" || !Number.isFinite(remainingFraction) || remainingFraction < 0 || remainingFraction > 1) continue;
+      let resetAt = null;
+      const time = bucket.reset_time;
+      if (time !== void 0 && time !== null && time !== "") {
+        if (typeof time !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(time) || !Number.isFinite(Date.parse(time))) continue;
+        if (Date.parse(time) > 0) resetAt = new Date(time).toISOString();
+      }
+      const key = `${name}
+${window}`;
+      if (!windows.has(key)) windows.set(key, { group: name, window, remainingFraction, resetAt });
+    }
+  }
+  if (!windows.size || windows.size > 20) return null;
+  return { observedAt: observedAt.toISOString(), windows: [...windows.values()] };
+}
+function t3QuotaSource(profile) {
+  const regular = "antigravity-oauth-token";
+  const unified = `${regular}-unified`;
+  const session = `${unified}-session`;
+  const unifiedLogin = ["", "1", "true", "on"].includes((process.env.AGY_UNIFIED_LOGIN ?? "").trim().toLowerCase());
+  for (const directory of [
+    path.join(profile, "antigravity-acp"),
+    path.join(profile, "usage-home", ".gemini", "antigravity-cli")
+  ]) {
+    const stat4 = (name2) => lstatSync(path.join(directory, name2), { throwIfNoEntry: false });
+    const useUnified = unifiedLogin && Boolean(stat4(session));
+    const name = useUnified ? unified : regular;
+    const source = stat4(name);
+    if (source?.isFile()) return { directory, name, session: useUnified ? session : null };
+    if (useUnified || source) return null;
+  }
+  return null;
+}
+async function readAntigravityQuota(homeDir, t3Profile, digest2) {
+  const agy = agyExecutable(homeDir);
+  if (!agy) return null;
+  if (!t3Profile) return runQuotaProbe(agy, homeDir);
+  const source = t3QuotaSource(t3AntigravityDirectory(homeDir, t3Profile));
+  if (!source) return null;
+  const usageHome = mkdtempSync(path.join(tmpdir(), "lexmet-agy-usage-"));
+  try {
+    chmodSync(usageHome, 448);
+    const cli = path.join(usageHome, ".gemini", "antigravity-cli");
+    mkdirSync(cli, { recursive: true, mode: 448 });
+    const target = path.join(cli, source.name);
+    copyFileSync(path.join(source.directory, source.name), target, constants.COPYFILE_EXCL);
+    chmodSync(target, 384);
+    if (digest2 && !matchesLogin(readFileSync(target), digest2)) return null;
+    if (source.session) writeFileSync(path.join(cli, source.session), "", { mode: 384, flag: "wx" });
+    return await runQuotaProbe(agy, usageHome, true);
+  } finally {
+    rmSync(usageHome, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+function runQuotaProbe(agy, cwd, isolated = false) {
+  let env;
+  if (isolated) {
+    env = { ...process.env };
+    for (const key of Object.keys(env)) {
+      if (/^(?:GEMINI_.*|GOOGLE_API_KEY|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_.*|GOOGLE_GENAI_USE_VERTEXAI|GCLOUD_PROJECT|CLOUDSDK_CORE_PROJECT|AGY_ACP_.*)$/i.test(key)) {
+        delete env[key];
+      }
+    }
+    Object.assign(env, {
+      HOME: cwd,
+      USERPROFILE: cwd,
+      SSH_CONNECTION: env.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
+      AGY_ACP_FORCE_FILE_STORAGE: "1",
+      AGY_CLI_DISABLE_AUTO_UPDATE: "true"
+    });
+  }
+  return new Promise((resolve) => {
+    const args = isolated ? ["--log-file", devNull, "usage", "--json"] : ["usage", "--json"];
+    const child = execFile(agy, args, {
+      cwd,
+      env,
+      encoding: "utf8",
+      timeout: 15e3,
+      killSignal: "SIGKILL",
+      maxBuffer: 256 * 1024,
+      windowsHide: true
+    }, (error, stdout) => {
+      if (error) return resolve(null);
+      try {
+        resolve(parseAntigravityQuota(JSON.parse(stdout)));
+      } catch {
+        resolve(null);
+      }
+    });
+    child.stdin.end();
+  });
+}
+
+// src/native-json.mjs
+import { createReadStream } from "node:fs";
+import { lstat as lstat2, readFile, readdir as readdir2, realpath as realpath2, stat as stat2 } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, isAbsolute, join, normalize } from "node:path";
+import { pipeline } from "node:stream/promises";
+import zlib from "node:zlib";
+var JSONL_SUFFIX = /\.jsonl(?:\.zst)?$/i;
+var JSON_SUFFIX = /\.json$/i;
+var MAX_RECORD_LENGTH = 8 * 1024 * 1024;
+function tokenCount(...values) {
+  for (const value of values) {
+    const numeric = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+    if (Number.isSafeInteger(numeric) && numeric >= 0) return numeric;
+  }
+  return void 0;
+}
+function modelName2(...values) {
+  for (const value of values) {
+    if (typeof value !== "string") continue;
+    const model = value.trim();
+    if (/^[a-z0-9_][-a-z0-9_.:/@+~]{0,159}$/i.test(model)) return model;
+  }
+  return "unknown";
+}
+function identity(...values) {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+    if (Number.isSafeInteger(value)) return String(value);
+  }
+  return void 0;
+}
+function usageTime(value, now) {
+  if (typeof value === "string" && /^\d{10,13}$/.test(value)) value = Number(value);
+  const ms = typeof value === "number" ? value < 1e11 ? value * 1e3 : value : typeof value === "string" ? Date.parse(value) : NaN;
+  if (!Number.isFinite(ms) || ms <= 0 || ms > now || ms > 864e13) return null;
+  return new Date(ms).toISOString();
+}
+function detailTokenCount(details, ...names) {
+  for (const detail of Array.isArray(details) ? details : [details]) {
+    const value = tokenCount(...names.map((name) => detail?.[name]));
+    if (value !== void 0) return value;
+  }
+  return void 0;
+}
+function counts(input, output, read = 0, write = 0, reasoning = 0) {
+  const inputTokens = Math.max(input ?? 0, read + write);
+  const outputTokens = Math.max(output ?? 0, reasoning);
+  const total = inputTokens + outputTokens;
+  if (!Number.isSafeInteger(total) || total === 0) return null;
+  return { inputTokens, outputTokens, cacheReadTokens: read, cacheWriteTokens: write, reasoningTokens: reasoning };
+}
+function gemini(entry) {
+  if (!["gemini", "assistant", "model"].includes(entry.type ?? entry.role)) return null;
+  const summary = entry.tokens;
+  const usage = summary ?? entry.usageMetadata ?? entry.usage;
+  if (!usage) return null;
+  const cache = tokenCount(usage.cached, usage.cachedContentTokenCount, usage.cached_tokens) ?? 0;
+  const input = Math.max(tokenCount(usage.input, usage.promptTokenCount, usage.input_tokens) ?? 0, cache);
+  const output = tokenCount(usage.output, usage.candidatesTokenCount, usage.output_tokens) ?? 0;
+  const reasoning = tokenCount(usage.thoughts, usage.thoughtsTokenCount, usage.reasoning_tokens) ?? 0;
+  const tool = tokenCount(usage.tool, usage.toolUsePromptTokenCount) ?? 0;
+  const total = tokenCount(usage.total, usage.totalTokenCount, usage.total_tokens);
+  const combined = input + output;
+  const thoughtsSeparate = total !== void 0 ? total !== combined && (total === combined + reasoning || total === combined + reasoning + tool) : !summary && usage.candidatesTokenCount !== void 0;
+  const fullOutput = thoughtsSeparate ? output + reasoning : Math.max(output, reasoning);
+  const fullInput = tool && total === input + fullOutput + tool ? input + tool : input;
+  return {
+    id: identity(entry.id, entry.messageId),
+    model: modelName2(entry.model, entry.modelVersion),
+    time: entry.timestamp ?? entry.createTime,
+    tokens: counts(fullInput, fullOutput, cache, 0, reasoning)
+  };
+}
+function workBuddy(entry) {
+  const message = entry.message;
+  const provider = entry.providerData;
+  const role = entry.role ?? message?.role;
+  const status2 = entry.status ?? message?.status ?? entry.state ?? message?.state;
+  const completed = ["complete", "completed", "success"].includes(String(status2).toLowerCase()) || status2 == null && (entry.completedAt != null || entry.completed_at != null);
+  if (entry.type !== "function_call" && !(entry.type === "message" && ["assistant", "assistant_message"].includes(role) && completed)) return null;
+  const usage = provider?.usage ?? message?.usage;
+  const raw = provider?.rawUsage;
+  if (!usage && !raw) return null;
+  const inputDetails = usage?.input_details ?? usage?.inputDetails ?? usage?.inputTokensDetails ?? raw?.prompt_tokens_details;
+  const outputDetails = usage?.output_details ?? usage?.outputDetails ?? usage?.outputTokensDetails ?? raw?.completion_tokens_details;
+  const cacheRead = detailTokenCount(inputDetails, "cached_tokens", "cachedTokens") ?? tokenCount(
+    usage?.cachedInputTokens,
+    usage?.cache_read_input_tokens,
+    usage?.cacheReadInputTokens,
+    raw?.prompt_cache_hit_tokens,
+    raw?.cache_read_input_tokens
+  ) ?? 0;
+  const cacheWrite = tokenCount(
+    usage?.cache_creation_input_tokens,
+    usage?.cacheWriteInputTokens,
+    raw?.cache_creation_input_tokens
+  ) ?? 0;
+  const cacheMiss = tokenCount(raw?.prompt_cache_miss_tokens);
+  const input = cacheMiss !== void 0 && (cacheMiss > 0 || raw?.prompt_cache_hit_tokens != null) ? cacheMiss + cacheRead : tokenCount(usage?.inputTokens, usage?.input_tokens, raw?.prompt_tokens) ?? cacheRead + cacheWrite;
+  const output = tokenCount(usage?.outputTokens, usage?.output_tokens, raw?.completion_tokens);
+  const reasoning = detailTokenCount(outputDetails, "reasoning_tokens", "reasoningTokens") ?? tokenCount(
+    usage?.reasoningOutputTokens,
+    usage?.completion_thinking_tokens,
+    usage?.reasoning_tokens,
+    usage?.reasoningTokens,
+    raw?.completion_thinking_tokens
+  ) ?? 0;
+  return {
+    id: identity(entry.id, provider?.messageId, message?.id),
+    model: modelName2(
+      provider?.requestModelId,
+      entry.requestModelName,
+      provider?.requestModelName,
+      provider?.model,
+      message?.model
+    ),
+    time: entry.completedAt ?? entry.completed_at ?? entry.timestamp ?? entry.createdAt ?? entry.created_at ?? message?.createdAt,
+    tokens: counts(input, output, cacheRead, cacheWrite, reasoning)
+  };
+}
+function codeBuddy(entry) {
+  const message = entry.message;
+  const usage = message?.usage;
+  if (!usage || (message.role ?? entry.role ?? entry.type) !== "assistant") return null;
+  const read = tokenCount(usage.cache_read_input_tokens, usage.input_tokens_details?.cached_tokens) ?? 0;
+  const write = tokenCount(usage.cache_creation_input_tokens) ?? (tokenCount(usage.cache_creation?.ephemeral_5m_input_tokens) ?? 0) + (tokenCount(usage.cache_creation?.ephemeral_1h_input_tokens) ?? 0);
+  const input = tokenCount(usage.input_tokens, usage.prompt_tokens) ?? 0;
+  const output = tokenCount(usage.output_tokens, usage.completion_tokens);
+  const reasoning = tokenCount(
+    usage.output_tokens_details?.reasoning_tokens,
+    usage.completion_tokens_details?.reasoning_tokens,
+    usage.reasoning_tokens
+  );
+  return {
+    id: identity(message.id, entry.providerData?.messageId, entry.id),
+    model: modelName2(message.model, entry.providerData?.requestModelId, entry.providerData?.model),
+    time: entry.timestamp ?? message.timestamp ?? entry.createdAt,
+    tokens: counts(usage.input_tokens_details?.cached_tokens != null || usage.prompt_tokens != null ? input : input + read + write, output, read, write, reasoning)
+  };
+}
+function piFamily(entry) {
+  const message = entry.message;
+  const usage = message?.usage;
+  if (entry.type !== "message" || message?.role !== "assistant" || !usage) return null;
+  const inclusiveDetails = usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens;
+  const read = tokenCount(
+    usage.cacheRead,
+    usage.cacheReadInputTokens,
+    usage.cache_read,
+    usage.cache_read_input_tokens,
+    inclusiveDetails
+  ) ?? 0;
+  const write = tokenCount(
+    usage.cacheWrite,
+    usage.cacheCreation,
+    usage.cacheCreationInputTokens,
+    usage.cache_creation,
+    usage.cache_write,
+    usage.cache_creation_input_tokens,
+    usage.cache_write_input_tokens
+  ) ?? 0;
+  const input = tokenCount(usage.input, usage.inputTokens, usage.input_tokens, usage.promptTokens, usage.prompt_tokens) ?? 0;
+  const output = tokenCount(
+    usage.output,
+    usage.outputTokens,
+    usage.output_tokens,
+    usage.completionTokens,
+    usage.completion_tokens
+  );
+  const reasoning = tokenCount(
+    usage.reasoning,
+    usage.reasoningTokens,
+    usage.reasoning_tokens,
+    usage.output_tokens_details?.reasoning_tokens,
+    usage.completion_tokens_details?.reasoning_tokens
+  );
+  const inclusive = inclusiveDetails != null || usage.promptTokens != null || usage.prompt_tokens != null;
+  return {
+    id: identity(entry.id, message.id),
+    parent: identity(entry.parentId),
+    model: modelName2(message.model, entry.model),
+    time: entry.timestamp ?? message.timestamp,
+    tokens: counts(inclusive ? input : input + read + write, output, read, write, reasoning)
+  };
+}
+function fromEnvironment(value, homeDir) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  const directory = value.trim();
+  if (directory === "~") return homeDir;
+  if (/^~[\\/]/.test(directory)) return join(homeDir, directory.slice(2));
+  return isAbsolute(directory) ? normalize(directory) : null;
+}
+async function directoryEntries(directory, fail) {
+  try {
+    return await readdir2(directory, { withFileTypes: true });
+  } catch (error) {
+    if (error?.code !== "ENOENT") fail();
+    return [];
+  }
+}
+async function subdirectories(directory, fail, select = () => true) {
+  const entries = await directoryEntries(directory, fail);
+  return entries.filter((entry) => (entry.isDirectory() || entry.isSymbolicLink()) && select(entry.name)).map((entry) => join(directory, entry.name));
+}
+async function piRoots(homeDir, fail) {
+  const defaultAgent = join(homeDir, ".pi", "agent");
+  const configuredAgent = fromEnvironment(process.env.PI_CODING_AGENT_DIR, homeDir);
+  const configuredSessions = fromEnvironment(process.env.PI_CODING_AGENT_SESSION_DIR, homeDir);
+  const roots = configuredSessions ? [configuredSessions] : [];
+  for (const agent of new Set([defaultAgent, configuredAgent].filter(Boolean))) {
+    if (agent.split(/[\\/]/).includes(".omp")) continue;
+    roots.push(join(agent, "sessions"));
+    try {
+      const settings = JSON.parse(await readFile(join(agent, "settings.json"), "utf8"));
+      const settingsDir = fromEnvironment(settings?.sessionDir, homeDir);
+      if (settingsDir) roots.push(settingsDir);
+    } catch (error) {
+      if (error?.code !== "ENOENT") fail();
+    }
+  }
+  return roots;
+}
+async function geminiRoots(homeDir, fail) {
+  const profiles = await subdirectories(homeDir, fail, (name) => /^\.gemini-.+-home$/.test(name));
+  const configuredHome = fromEnvironment(process.env.GEMINI_CLI_HOME, homeDir);
+  const roots = [homeDir, configuredHome, ...profiles].filter(Boolean);
+  const projects = [];
+  for (const home of new Set(roots)) {
+    projects.push(...await subdirectories(join(home, ".gemini", "tmp"), fail));
+  }
+  return projects.map((project) => join(project, "chats"));
+}
+async function openClawRoots(homeDir, fail) {
+  const rootNames = [".openclaw", ".clawdbot", ".moltbot", ".moldbot"];
+  const profiles = await subdirectories(homeDir, fail, (name) => /^\.openclaw-.+/.test(name));
+  const configured = fromEnvironment(process.env.OPENCLAW_STATE_DIR, homeDir);
+  const roots = [...rootNames.map((name) => join(homeDir, name)), ...profiles, configured].filter(Boolean);
+  const agents = [];
+  for (const root of new Set(roots)) {
+    agents.push(...await subdirectories(join(root, "agents"), fail));
+  }
+  return agents.map((agent) => join(agent, "sessions"));
+}
+async function* transcriptFiles(roots, matches, fail) {
+  const visited = /* @__PURE__ */ new Set();
+  const pending = [...new Set(roots)].map((root) => [root, true]);
+  while (pending.length) {
+    const [file, optional] = pending.pop();
+    let info;
+    try {
+      info = await lstat2(file);
+    } catch (error) {
+      if (!optional || error?.code !== "ENOENT") fail();
+      continue;
+    }
+    try {
+      if (info.isSymbolicLink()) info = await stat2(file);
+      if (!info.isDirectory() && (optional || !info.isFile() || !matches(file))) {
+        if (optional) fail();
+        continue;
+      }
+      const key = info.ino ? `${info.dev}:${info.ino}` : await realpath2(file);
+      if (visited.has(key)) continue;
+      visited.add(key);
+      if (info.isFile()) {
+        yield { file, size: info.size };
+        continue;
+      }
+      for (const entry of await readdir2(file, { withFileTypes: true })) {
+        if (entry.isDirectory() || entry.isSymbolicLink() || entry.isFile() && matches(entry.name)) {
+          pending.push([join(file, entry.name), false]);
+        }
+      }
+    } catch {
+      fail();
+    }
+  }
+}
+async function readLines(file, size, accept, fail) {
+  if (size === 0) {
+    if (file.toLowerCase().endsWith(".zst")) fail();
+    return;
+  }
+  const stream = createReadStream(file, { end: size - 1 });
+  const input = file.toLowerCase().endsWith(".zst") ? zlib.createZstdDecompress() : stream;
+  const transfer = input === stream ? null : pipeline(stream, input).catch(() => fail());
+  let partial = "";
+  let discardLine = false;
+  const acceptLine = (line) => {
+    if (line.length > MAX_RECORD_LENGTH) {
+      fail();
+      return;
+    }
+    if (!line.trim()) return;
+    let entry;
+    try {
+      entry = JSON.parse(line.trim());
+    } catch {
+      fail();
+      return;
+    }
+    accept(entry);
+  };
+  try {
+    for await (const chunk of input.setEncoding("utf8")) {
+      const lines = (partial + chunk).split("\n");
+      partial = lines.pop();
+      if (discardLine && lines.length) {
+        lines.shift();
+        discardLine = false;
+      }
+      for (const line of lines) acceptLine(line);
+      if (partial.length > MAX_RECORD_LENGTH) {
+        discardLine = true;
+        fail();
+      }
+      if (discardLine) partial = "";
+    }
+    if (!discardLine) acceptLine(partial);
+  } finally {
+    stream.destroy();
+    input.destroy();
+    await transfer;
+  }
+}
+async function readNativeJson({ homeDir = homedir(), now = Date.now(), emit }) {
+  const configuredCodeBuddy = fromEnvironment(process.env.CODEBUDDY_CONFIG_DIR, homeDir);
+  const configuredCola = fromEnvironment(process.env.COLA_DATA_DIR, homeDir);
+  const sources = [
+    ["Gemini CLI", gemini, (fail) => geminiRoots(homeDir, fail)],
+    ["WorkBuddy", workBuddy, () => [".workbuddy-ai", ".workbuddy", "Workbuddy"].map((name) => join(homeDir, name, "projects"))],
+    ["CodeBuddy", codeBuddy, () => [join(homeDir, ".codebuddy"), configuredCodeBuddy].filter(Boolean).map((root) => join(root, "projects"))],
+    ["OpenClaw", piFamily, (fail) => openClawRoots(homeDir, fail)],
+    ["pi", piFamily, (fail) => piRoots(homeDir, fail)],
+    ["Cola", piFamily, () => [join(homeDir, ".cola"), configuredCola].filter(Boolean).map((root) => join(root, "sessions"))]
+  ];
+  let files = 0;
+  const failedSources = [];
+  for (const [source, parse, roots] of sources) {
+    let failed = false;
+    const fail = () => {
+      failed = true;
+    };
+    const unique = /* @__PURE__ */ new Map();
+    const matches = (file) => JSONL_SUFFIX.test(file) || parse === gemini && JSON_SUFFIX.test(file);
+    for await (const { file, size } of transcriptFiles(await roots(fail), matches, fail)) {
+      let session;
+      const occurrences = /* @__PURE__ */ new Map();
+      const accept = (entry) => {
+        if (!entry || typeof entry !== "object") return;
+        if (entry.type === "session" || parse === gemini && !entry.type && !entry.role) {
+          session ??= identity(entry.sessionId, entry.id);
+        }
+        const record = parse(entry);
+        if (!record?.tokens) return;
+        const startedAt = usageTime(record.time, now);
+        if (!startedAt) return;
+        const usage = { source, model: record.model, startedAt, ...record.tokens };
+        const total = usage.inputTokens + usage.outputTokens;
+        let key;
+        if (record.id !== void 0) {
+          const fields2 = parse === piFamily ? [record.id, record.parent, startedAt] : [record.id];
+          key = JSON.stringify(fields2);
+        } else {
+          const sessionKey = identity(entry.sessionId, entry.session_id, session) ?? basename(file).replace(/\.(?:jsonl?|jsonl\.zst)$/i, "");
+          const fingerprint = JSON.stringify([sessionKey, startedAt, usage.model, ...Object.values(record.tokens)]);
+          const occurrence = (occurrences.get(fingerprint) ?? 0) + 1;
+          occurrences.set(fingerprint, occurrence);
+          key = JSON.stringify(["anonymous", fingerprint, occurrence]);
+        }
+        const current = unique.get(key);
+        if (!current || total > current.inputTokens + current.outputTokens || total === current.inputTokens + current.outputTokens && current.model === "unknown" && usage.model !== "unknown") {
+          unique.set(key, usage);
+        }
+      };
+      files += 1;
+      try {
+        if (JSON_SUFFIX.test(file)) {
+          const data = JSON.parse((await readFile(file, "utf8")).replace(/^\uFEFF/, ""));
+          const messages = data?.messages ?? data?.history;
+          if (!Array.isArray(messages)) fail();
+          else {
+            session = identity(data.sessionId, data.id);
+            for (const entry of messages) accept(entry);
+          }
+        } else {
+          await readLines(file, size, accept, fail);
+        }
+      } catch {
+        fail();
+      }
+    }
+    if (failed) failedSources.push(source);
+    for (const usage of unique.values()) emit(usage);
+  }
+  return { files, failedSources };
+}
+
+// src/native-sqlite.mjs
+import { lstatSync as lstatSync2, readFileSync as readFileSync2, readdirSync, realpathSync, statSync } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import path2 from "node:path";
+import { createRequire } from "node:module";
+import { StringDecoder } from "node:string_decoder";
+import zlib2 from "node:zlib";
+var DSH_FILENAME = /^session(?:\.v([1-9]\d*))?\.jsonl(\.zstd?)?$/;
+var DSH_MAX_VERSION = 4;
+var DSH_MAX_FILE_BYTES = 256 * 1024 * 1024;
+var DSH_MAX_OUTPUT_BYTES = 512 * 1024 * 1024;
+var MODEL_ID = /^[\p{L}\p{N}][\p{L}\p{N}_.:+-]*(?:\/[\p{L}\p{N}][\p{L}\p{N}_.:+-]*)*$/u;
+var BILLING_FIELDS = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "reasoningTokens"];
+function existingPath(filename, directory) {
+  let stat4;
+  try {
+    stat4 = lstatSync2(filename);
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  if (stat4.isSymbolicLink()) stat4 = statSync(filename);
+  if (directory ? !stat4.isDirectory() : !stat4.isFile()) throw new Error("Unexpected log path type");
+  return realpathSync(filename);
+}
+function directories(root) {
+  return readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory() || entry.isSymbolicLink()).map((entry) => path2.join(root, entry.name)).filter((filename) => statSync(filename).isDirectory()).sort();
+}
+function dataRoots(homeDir, env) {
+  const defaults = path2.join(homeDir, ".local", "share");
+  const configured = env.XDG_DATA_HOME?.trim();
+  return [path2.isAbsolute(configured || "") ? configured : defaults, defaults];
+}
+function count(value) {
+  const parsed = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
+}
+function isoTime(value) {
+  if (typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value)) value = Number(value);
+  if (typeof value === "number" && value > 0 && value < 1e12) value *= 1e3;
+  if (typeof value !== "string" && !(typeof value === "number" && value > 0)) return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+function modelId(value) {
+  if (typeof value === "string" && value.length <= 150 && MODEL_ID.test(value) && !/^[a-z]:\//i.test(value)) {
+    return value;
+  }
+  return "unknown";
+}
+function event({ model, timestamp: timestamp2, input, output, cacheRead, cacheWrite, reasoning, reasoningInOutput = false }) {
+  const startedAt = isoTime(timestamp2);
+  const cacheReadTokens = count(cacheRead);
+  const cacheWriteTokens = count(cacheWrite);
+  const inputTokens = count(input) + cacheReadTokens + cacheWriteTokens;
+  const measuredOutput = count(output);
+  const reasoningTokens = reasoningInOutput ? Math.min(measuredOutput, count(reasoning)) : count(reasoning);
+  const outputTokens = measuredOutput + (reasoningInOutput ? 0 : reasoningTokens);
+  const total = inputTokens + outputTokens;
+  if (!Number.isSafeInteger(total)) throw new Error("Usage exceeds safe integer range");
+  if (total === 0) return null;
+  if (!startedAt) throw new Error("Usage lacks a valid timestamp");
+  return { model: modelId(model), startedAt, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens };
+}
+function storeRecord(records, sessionId, messageId, usage) {
+  if (!usage) return;
+  const key = sessionId && messageId ? JSON.stringify([sessionId, messageId]) : /* @__PURE__ */ Symbol();
+  const previous = records.get(key);
+  if (!previous || usage.inputTokens + usage.outputTokens > previous.inputTokens + previous.outputTokens) {
+    records.set(key, usage);
+  }
+}
+function readDatabase(filename, visit) {
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
+  const db = new DatabaseSync(filename, { readOnly: true, timeout: 1500 });
+  try {
+    db.exec("PRAGMA trusted_schema = OFF");
+    visit(db);
+  } finally {
+    db.close();
+  }
+}
+var OPENCODE_SQL_FIELDS = `
+  id AS messageId, session_id AS sessionId,
+  json_extract(data, '$.tokens.input') AS input,
+  json_extract(data, '$.tokens.output') AS output,
+  json_extract(data, '$.tokens.cache.read') AS cacheRead,
+  json_extract(data, '$.tokens.cache.write') AS cacheWrite,
+  json_extract(data, '$.tokens.reasoning') AS reasoning`;
+function readOpenCodeDatabase(filename, records) {
+  readDatabase(filename, (db) => {
+    const present = db.prepare(`SELECT name FROM sqlite_schema WHERE type = 'table'
+      AND name IN ('message', 'session_message')`).all();
+    if (!present.length) throw new Error("Unknown OpenCode schema");
+    const queries = {
+      message: `SELECT ${OPENCODE_SQL_FIELDS},
+        json_extract(data, '$.time.created') AS timestamp,
+        COALESCE(json_extract(data, '$.modelID'), json_extract(data, '$.model.modelID')) AS model
+        FROM message WHERE json_extract(data, '$.role') = 'assistant'`,
+      session_message: `SELECT ${OPENCODE_SQL_FIELDS},
+        COALESCE(json_extract(data, '$.time.created'), time_created) AS timestamp,
+        COALESCE(json_extract(data, '$.model.id'), json_extract(data, '$.modelID')) AS model
+        FROM session_message WHERE type = 'assistant'`
+    };
+    for (const { name } of present) {
+      for (const row of db.prepare(queries[name]).iterate()) {
+        storeRecord(records, row.sessionId, row.messageId, event(row));
+      }
+    }
+  });
+}
+function readOpenCodeJson(filename, sessionId, records) {
+  const row = JSON.parse(readFileSync2(filename, "utf8"));
+  if (row?.role !== "assistant") return;
+  const tokens = row.tokens;
+  storeRecord(records, row.sessionID || sessionId, row.id || path2.basename(filename, ".json"), event({
+    model: row.modelID || row.model?.modelID || row.model?.id,
+    timestamp: row.time?.created,
+    input: tokens?.input,
+    output: tokens?.output,
+    cacheRead: tokens?.cache?.read,
+    cacheWrite: tokens?.cache?.write,
+    reasoning: tokens?.reasoning
+  }));
+}
+function readOpenCode(home, env, platform2, progress) {
+  const roots = dataRoots(home, env).map((root) => path2.join(root, "opencode"));
+  if (platform2 === "win32") {
+    roots.push(path2.join(env.LOCALAPPDATA?.trim() || path2.join(home, "AppData", "Local"), "opencode"));
+  }
+  const records = /* @__PURE__ */ new Map();
+  const visited = /* @__PURE__ */ new Set();
+  for (const candidate of roots) {
+    const root = existingPath(candidate, true);
+    if (!root || visited.has(root)) continue;
+    visited.add(root);
+    const dbFile = existingPath(path2.join(root, "opencode.db"), false);
+    if (dbFile && !visited.has(dbFile)) {
+      visited.add(dbFile);
+      progress.files++;
+      readOpenCodeDatabase(dbFile, records);
+    }
+    const storage = existingPath(path2.join(root, "storage"), true);
+    const legacy = storage && existingPath(path2.join(storage, "message"), true);
+    if (!legacy || visited.has(legacy)) continue;
+    visited.add(legacy);
+    for (const directory of directories(legacy)) {
+      const sessionId = path2.basename(directory);
+      if (!sessionId.startsWith("ses_")) continue;
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        if (!entry.name.endsWith(".json") || !(entry.isFile() || entry.isSymbolicLink())) continue;
+        const filename = path2.join(directory, entry.name);
+        const real = existingPath(filename, false);
+        if (!real || visited.has(real)) continue;
+        visited.add(real);
+        progress.files++;
+        readOpenCodeJson(filename, sessionId, records);
+      }
+    }
+  }
+  return records.values();
+}
+function readDevin(home, env, platform2, progress) {
+  const roots = platform2 === "win32" ? [path2.join(env.APPDATA?.trim() || path2.join(home, "AppData", "Roaming"), "Devin")] : dataRoots(home, env).map((root) => path2.join(root, "devin"));
+  const records = /* @__PURE__ */ new Map();
+  const visited = /* @__PURE__ */ new Set();
+  for (const root of roots) {
+    const store = existingPath(root, true);
+    const cli = store && existingPath(path2.join(store, "cli"), true);
+    const filename = cli && existingPath(path2.join(cli, "sessions.db"), false);
+    if (!filename || visited.has(filename)) continue;
+    visited.add(filename);
+    progress.files++;
+    readDatabase(filename, (db) => {
+      const sessionColumns = db.prepare("PRAGMA table_info(sessions)").all().map(({ name }) => name);
+      const sessionModel = sessionColumns.includes("id") && sessionColumns.includes("model");
+      const query = `SELECT m.session_id AS sessionId,
+        json_extract(chat_message, '$.message_id') AS messageId,
+        json_extract(chat_message, '$.metadata.created_at') AS timestamp,
+        m.created_at AS fallbackTimestamp,
+        json_extract(chat_message, '$.metadata.generation_model') AS model,
+        json_extract(chat_message, '$.metadata.metrics.input_tokens') AS input,
+        json_extract(chat_message, '$.metadata.metrics.output_tokens') AS output,
+        json_extract(chat_message, '$.metadata.metrics.cache_read_tokens') AS cacheRead,
+        json_extract(chat_message, '$.metadata.metrics.cache_creation_tokens') AS cacheWrite
+        ${sessionModel ? ", s.model AS fallbackModel" : ""}
+        FROM message_nodes m ${sessionModel ? "LEFT JOIN sessions s ON s.id = m.session_id" : ""}
+        WHERE json_extract(chat_message, '$.role') = 'assistant'`;
+      for (const row of db.prepare(query).iterate()) {
+        storeRecord(records, row.sessionId, row.messageId, event({
+          ...row,
+          model: row.model || row.fallbackModel,
+          timestamp: isoTime(row.timestamp) || row.fallbackTimestamp
+        }));
+      }
+    });
+  }
+  return records.values();
+}
+function* zstdFrames(bytes) {
+  let offset = 0;
+  while (offset + 4 <= bytes.length) {
+    const start = offset;
+    const magic = bytes.readUInt32LE(offset);
+    offset += 4;
+    if (magic >>> 4 === 25481893) {
+      if (offset + 4 > bytes.length) return;
+      offset += 4 + bytes.readUInt32LE(offset);
+      continue;
+    }
+    if (magic !== 4247762216) throw new Error("Invalid DSH archive frame");
+    if (offset >= bytes.length) return;
+    const descriptor = bytes[offset++];
+    const singleSegment = (descriptor & 32) !== 0;
+    const contentSizeFlag = descriptor >>> 6;
+    const contentSizeBytes = contentSizeFlag === 0 ? Number(singleSegment) : 1 << contentSizeFlag;
+    offset += Number(!singleSegment) + [0, 1, 2, 4][descriptor & 3] + contentSizeBytes;
+    let finalBlock = false;
+    while (!finalBlock) {
+      if (offset + 3 > bytes.length) return;
+      const header = bytes.readUIntLE(offset, 3);
+      const type = header >>> 1 & 3;
+      if (type === 3) throw new Error("Invalid DSH archive block");
+      offset += 3 + (type === 1 ? 1 : header >>> 3);
+      finalBlock = (header & 1) !== 0;
+    }
+    if (descriptor & 4) offset += 4;
+    if (offset > bytes.length) return;
+    yield bytes.subarray(start, offset);
+  }
+}
+function* sessionChunks(filename, compressed) {
+  if (statSync(filename).size > DSH_MAX_FILE_BYTES) throw new Error("DSH log exceeds size limit");
+  const bytes = readFileSync2(filename);
+  if (bytes.length > DSH_MAX_FILE_BYTES) throw new Error("DSH log exceeds size limit");
+  if (!compressed) {
+    yield bytes;
+    return;
+  }
+  let decoded = 0;
+  for (const frame of zstdFrames(bytes)) {
+    const chunk = zlib2.zstdDecompressSync(frame, { maxOutputLength: Math.max(1, DSH_MAX_OUTPUT_BYTES - decoded) });
+    decoded += chunk.length;
+    if (decoded > DSH_MAX_OUTPUT_BYTES) throw new Error("DSH archive exceeds size limit");
+    yield chunk;
+  }
+}
+function* sessionRecords(chunks) {
+  const decoder = new StringDecoder("utf8");
+  let tail = "";
+  for (const chunk of chunks) {
+    const text = tail + decoder.write(chunk);
+    let start = 0;
+    for (let end = text.indexOf("\n"); end >= 0; end = text.indexOf("\n", start)) {
+      const line = text.slice(start, end).trim();
+      if (line) yield JSON.parse(line);
+      start = end + 1;
+    }
+    tail = text.slice(start);
+  }
+  const last = (tail + decoder.end()).trim();
+  if (!last) return;
+  let row;
+  try {
+    row = JSON.parse(last);
+  } catch {
+    return;
+  }
+  yield row;
+}
+function dshSessionFile(directory) {
+  const choices = [];
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+    const match = DSH_FILENAME.exec(entry.name);
+    if (!match) continue;
+    choices.push({
+      filename: path2.join(directory, entry.name),
+      version: Number(match[1] || 0),
+      compressed: Boolean(match[2])
+    });
+  }
+  choices.sort((a, b) => b.version - a.version || Number(b.compressed) - Number(a.compressed));
+  return choices[0];
+}
+function readDshSession(file) {
+  if (file.version > DSH_MAX_VERSION) throw new Error("Unsupported DSH session version");
+  let header;
+  let inheritedCut = null;
+  let size = 0;
+  const messages = [];
+  for (const row of sessionRecords(sessionChunks(file.filename, file.compressed))) {
+    size++;
+    if (!header) {
+      if (row?.type !== "session" || typeof row.id !== "string" || !row.id || row.version !== file.version) {
+        throw new Error("Invalid DSH session header");
+      }
+      header = { id: row.id, parentId: row.parentSession, seedLength: row.seedLength, isSeeded: row.isSeeded };
+      continue;
+    }
+    const seq = Number.isSafeInteger(row?.seq) && row.seq >= 0 ? row.seq : null;
+    if (file.version >= 2 && row?.type === "session/end-seed" && row.data?.inherited === true) {
+      if (seq === null) throw new Error("Invalid DSH seed boundary");
+      inheritedCut = seq;
+    }
+    if (row?.type !== "assistant/message" || !row.data?.usage) continue;
+    const usage = row.data.usage;
+    const message = row.data.message;
+    const normalized = event({
+      model: message?.source?.model,
+      timestamp: row.time,
+      input: usage.inputTokens,
+      output: usage.outputTokens,
+      cacheRead: usage.cacheReadTokens,
+      cacheWrite: usage.cacheWriteTokens,
+      reasoning: usage.reasoningTokens,
+      reasoningInOutput: true
+    });
+    if (normalized) messages.push({ id: message?.id, seq, event: normalized });
+  }
+  if (!header) throw new Error("Missing DSH session header");
+  if (file.version >= 2 && header.isSeeded !== (inheritedCut !== null)) {
+    throw new Error("Incomplete DSH seed metadata");
+  }
+  return {
+    id: header.id,
+    parentId: header.parentId,
+    cut: file.version >= 2 ? inheritedCut : count(header.seedLength),
+    version: file.version,
+    size,
+    messages
+  };
+}
+function* dshUsage(sessions) {
+  for (const session of sessions.values()) {
+    const parent = session.cut > 0 ? sessions.get(session.parentId) : null;
+    const mixedVersions = parent && parent.version !== session.version;
+    const index = new Map(parent?.messages.map((message) => [mixedVersions ? message.id : message.seq, message.event]));
+    const records = /* @__PURE__ */ new Map();
+    for (const { seq, id, event: usage } of session.messages) {
+      if (seq !== null && seq < session.cut) {
+        const key = mixedVersions ? id : seq;
+        const original = key != null ? index.get(key) : null;
+        if (original && original.model === usage.model && BILLING_FIELDS.every((field) => original[field] === usage[field])) {
+          continue;
+        }
+      }
+      storeRecord(records, session.id, id, usage);
+    }
+    yield* records.values();
+  }
+}
+function readDsh(home, env, _platform, progress) {
+  const configured = env.DSH_HOME?.trim();
+  let dshHome = configured || path2.join(home, ".dsh");
+  if (dshHome === "~") dshHome = home;
+  if (/^~[\\/]/.test(dshHome)) dshHome = path2.join(home, dshHome.slice(2));
+  const dshRoot = existingPath(dshHome, true);
+  const root = dshRoot && existingPath(path2.join(dshRoot, "sessions"), true);
+  const sessions = /* @__PURE__ */ new Map();
+  const visited = /* @__PURE__ */ new Set();
+  if (!root) return sessions.values();
+  for (const project of directories(root)) {
+    for (const directory of directories(project)) {
+      const file = dshSessionFile(directory);
+      if (!file) continue;
+      const real = existingPath(file.filename, false);
+      if (!real || visited.has(real)) continue;
+      visited.add(real);
+      progress.files++;
+      const session = readDshSession({ ...file, filename: real });
+      const old = sessions.get(session.id);
+      if (!old || session.version > old.version || session.version === old.version && session.size > old.size) {
+        sessions.set(session.id, session);
+      }
+    }
+  }
+  return dshUsage(sessions);
+}
+async function readNativeSqlite({
+  homeDir = homedir2(),
+  now = Date.now(),
+  emit,
+  env = process.env,
+  platform: platform2 = process.platform
+}) {
+  const progress = { files: 0, failedSources: [] };
+  const sources = [["OpenCode", readOpenCode], ["DeepSeek Harness", readDsh], ["Devin", readDevin]];
+  for (const [source, reader] of sources) {
+    let records;
+    try {
+      records = reader(homeDir, env, platform2, progress);
+    } catch {
+      progress.failedSources.push(source);
+      continue;
+    }
+    for (const record of records) {
+      if (Date.parse(record.startedAt) <= now) emit({ source, ...record });
+    }
+  }
+  return progress;
+}
+
+// src/auto-update.mjs
+import { createHash as createHash2, createPublicKey, verify } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { lstat as lstat3, mkdtemp, readFile as readFile2, rename, rm, writeFile } from "node:fs/promises";
+import path3 from "node:path";
 var FILE = "token-usage-collector.mjs";
 var MANIFEST = "https://www.lexmet.com/collector/update.json";
 var BUNDLE = "https://www.lexmet.com/collector/token-usage-collector.mjs";
@@ -1229,7 +3333,7 @@ var PUBLIC_KEY = createPublicKey({
   type: "spki"
 });
 var MAX_BYTES = 4 * 1024 * 1024;
-var digest = (data) => createHash("sha256").update(data).digest("hex");
+var digest = (data) => createHash2("sha256").update(data).digest("hex");
 var checksum = (bytes) => digest(bytes) + "  " + FILE + "\n";
 function versionParts(version) {
   if (typeof version !== "string" || !/^(?:0|[1-9]\d{0,6})(?:\.(?:0|[1-9]\d{0,6})){2}$/.test(version)) {
@@ -1281,7 +3385,7 @@ async function download(url, limit, request) {
 }
 async function updateEnabled(dataDir) {
   try {
-    await lstat(path.join(dataDir, "auto-update.disabled"));
+    await lstat3(path3.join(dataDir, "auto-update.disabled"));
     return false;
   } catch (error) {
     if (error.code === "ENOENT") return true;
@@ -1289,23 +3393,23 @@ async function updateEnabled(dataDir) {
   }
 }
 async function setUpdateEnabled(dataDir, enabled) {
-  const marker = path.join(dataDir, "auto-update.disabled");
+  const marker = path3.join(dataDir, "auto-update.disabled");
   if (enabled) return rm(marker, { force: true });
   if (await updateEnabled(dataDir)) await writeFile(marker, "", { mode: 384, flag: "wx" });
 }
 async function checkForUpdate(dataDir, entry, current, { request = fetch, key = PUBLIC_KEY } = {}) {
-  const dir = path.join(dataDir, "app");
-  const target = path.join(dir, FILE);
-  if (path.resolve(entry) !== target || !await updateEnabled(dataDir)) return "disabled";
-  if (!(await lstat(dir)).isDirectory() || !(await lstat(target)).isFile()) return "skipped";
-  const original = await readFile(target);
+  const dir = path3.join(dataDir, "app");
+  const target = path3.join(dir, FILE);
+  if (path3.resolve(entry) !== target || !await updateEnabled(dataDir)) return "disabled";
+  if (!(await lstat3(dir)).isDirectory() || !(await lstat3(target)).isFile()) return "skipped";
+  const original = await readFile2(target);
   const manifest = JSON.parse((await download(MANIFEST, 4096, request)).toString("utf8"));
   verifyRelease(manifest, void 0, key);
   if (!newer(manifest.version, current)) return "current";
   const next = await download(BUNDLE, manifest.size, request);
   verifyRelease(manifest, next, key);
-  const stage = await mkdtemp(path.join(dir, ".update-"));
-  const file = path.join(stage, FILE);
+  const stage = await mkdtemp(path3.join(dir, ".update-"));
+  const file = path3.join(stage, FILE);
   const sum = target + ".sha256";
   try {
     await writeFile(file, next, { mode: 448, flag: "wx" });
@@ -1313,8 +3417,8 @@ async function checkForUpdate(dataDir, entry, current, { request = fetch, key = 
     execFileSync(process.execPath, ["--check", file], options);
     const reported = execFileSync(process.execPath, [file, "--version"], options).toString().trim();
     if (reported !== manifest.version) throw new Error("Incompatible collector");
-    verifyRelease(manifest, await readFile(file), key);
-    if (!await updateEnabled(dataDir) || !(await readFile(target)).equals(original)) return "skipped";
+    verifyRelease(manifest, await readFile2(file), key);
+    if (!await updateEnabled(dataDir) || !(await readFile2(target)).equals(original)) return "skipped";
     await writeFile(file + ".previous", original, { mode: 448, flag: "wx" });
     await writeFile(file + ".oldsum", checksum(original), { mode: 384, flag: "wx" });
     await writeFile(file + ".sha256", checksum(next), { mode: 384, flag: "wx" });
@@ -3133,1080 +5237,9 @@ var generated_pricing_catalog_default = {
   }
 };
 
-// src/antigravity.mjs
-import {
-  accessSync,
-  chmodSync,
-  constants,
-  copyFileSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync
-} from "node:fs";
-import { lstat as lstat2, readdir, realpath } from "node:fs/promises";
-import { execFile, spawnSync } from "node:child_process";
-import { createHash as createHash2 } from "node:crypto";
-import { devNull, tmpdir } from "node:os";
-import path2 from "node:path";
-var ANTIGRAVITY_SOURCE = "Antigravity";
-var ANTIGRAVITY_RETENTION_DAYS = 31;
-var MAX_METADATA_BYTES = 64 * 1024 * 1024;
-var MAX_SQLITE_CLI_METADATA_BYTES = 32 * 1024 * 1024;
-var MAX_TOKEN_COUNT = 1e12;
-var GOOGLE_PROVIDERS = /* @__PURE__ */ new Set([3, 24, 30]);
-var LEGACY_MODELS = /* @__PURE__ */ new Map([
-  [246, "gemini-2.5-pro"],
-  [312, "gemini-2.5-flash"],
-  [313, "gemini-2.5-flash-thinking"],
-  [329, "gemini-2.5-flash-thinking"],
-  [330, "gemini-2.5-flash-lite"],
-  [281, "claude-sonnet-4"],
-  [282, "claude-sonnet-4"],
-  [290, "claude-opus-4"],
-  [291, "claude-opus-4"],
-  [333, "claude-4.5-sonnet"],
-  [334, "claude-4.5-sonnet"],
-  [340, "claude-4.5-haiku"],
-  [341, "claude-4.5-haiku"],
-  [342, "gpt-oss-120b-medium"]
-]);
-function readVarint(bytes, cursor) {
-  let result = 0n;
-  for (let shift = 0n; shift <= 63n; shift += 7n) {
-    const byte = bytes[cursor.offset++];
-    if (byte === void 0 || shift === 63n && byte > 1) {
-      throw new Error("Invalid Antigravity protobuf varint");
-    }
-    result |= BigInt(byte & 127) << shift;
-    if ((byte & 128) === 0) return result;
-  }
-  throw new Error("Invalid Antigravity protobuf varint");
-}
-function fields(bytes, wanted) {
-  const result = /* @__PURE__ */ new Map();
-  if (!bytes) return result;
-  const cursor = { offset: 0 };
-  while (cursor.offset < bytes.length) {
-    const tag = readVarint(bytes, cursor);
-    const number = Number(tag >> 3n);
-    const wire = Number(tag & 7n);
-    if (number === 0 || number > 536870911) {
-      throw new Error("Invalid Antigravity protobuf tag");
-    }
-    let value;
-    if (wire === 0) {
-      value = readVarint(bytes, cursor);
-    } else {
-      const length = wire === 2 ? Number(readVarint(bytes, cursor)) : { 1: 8, 5: 4 }[wire];
-      if (!Number.isSafeInteger(length) || length > bytes.length - cursor.offset) {
-        throw new Error("Invalid Antigravity protobuf field length");
-      }
-      const end = cursor.offset + length;
-      if (wire === 2 && wanted.includes(number)) value = bytes.subarray(cursor.offset, end);
-      cursor.offset = end;
-    }
-    if (value === void 0 || !wanted.includes(number)) continue;
-    if (!result.has(number)) result.set(number, []);
-    result.get(number).push(value);
-  }
-  return result;
-}
-function firstBytes(values, number) {
-  return values.get(number)?.find(Buffer.isBuffer);
-}
-function uint(values, number) {
-  const value = values.get(number)?.findLast((item) => typeof item === "bigint");
-  if (value === void 0) return 0;
-  const count = Number(value);
-  if (!Number.isSafeInteger(count)) throw new Error("Antigravity protobuf value is out of range");
-  return count;
-}
-function readText(values, number, limit) {
-  const encoded = firstBytes(values, number);
-  if (!encoded?.length || encoded.length > limit) return null;
-  return encoded.toString("utf8").trim();
-}
-function modelName(values, ...keys) {
-  for (const key of keys) {
-    const raw = readText(values, key, 96);
-    const name = raw?.toLowerCase().replace(/^models\//, "").replace(/ \((high|medium|low|minimal|thinking|orchestrator)\)$/, "-$1").replaceAll(" ", "-");
-    if (name && /^(?:gemini-(?:\d|pro|flash|default)[a-z0-9.-]*|(?:claude|gpt)-[a-z0-9][a-z0-9.-]*)$/.test(name)) {
-      return name;
-    }
-  }
-  return null;
-}
-function timestamp(blob) {
-  const values = fields(blob, [1, 2]);
-  const seconds = uint(values, 1);
-  const nanos = uint(values, 2);
-  if (seconds <= 0 || nanos >= 1e9) return null;
-  const millis = new Date(seconds * 1e3 + Math.floor(nanos / 1e6));
-  return Number.isNaN(millis.getTime()) ? null : millis.toISOString();
-}
-function stepIndexes(values) {
-  const indexes = [];
-  for (const value of values.get(2) || []) {
-    if (typeof value === "bigint") {
-      indexes.push(Number(value));
-    } else {
-      const cursor = { offset: 0 };
-      while (cursor.offset < value.length) indexes.push(Number(readVarint(value, cursor)));
-    }
-  }
-  return [...new Set(indexes.filter(Number.isSafeInteger))];
-}
-function parseUsage(blob) {
-  if (!blob) return null;
-  const values = fields(blob, [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12]);
-  const cacheWriteTokens = uint(values, 4);
-  const cacheReadTokens = uint(values, 5);
-  const reasoningTokens = uint(values, 9);
-  const inputTokens = uint(values, 2) + cacheReadTokens + cacheWriteTokens;
-  const outputTokens = Math.max(uint(values, 3), uint(values, 10) + reasoningTokens);
-  const totalTokens = inputTokens + outputTokens;
-  if (totalTokens === 0) return null;
-  if (!Number.isSafeInteger(totalTokens) || totalTokens > MAX_TOKEN_COUNT) {
-    throw new Error("Antigravity token count is out of range");
-  }
-  const ids = /* @__PURE__ */ new Map();
-  for (const [kind, number] of [["response", 11], ["provider", 12], ["message", 7]]) {
-    const id = readText(values, number, 512);
-    if (id && /^[!-~]+$/.test(id)) ids.set(kind, id);
-  }
-  return {
-    ids,
-    modelId: uint(values, 1),
-    providerCode: uint(values, 6),
-    inputTokens,
-    outputTokens,
-    cacheReadTokens,
-    cacheWriteTokens,
-    reasoningTokens,
-    totalTokens
-  };
-}
-function sameCounters(left, right) {
-  return left.inputTokens === right.inputTokens && left.outputTokens === right.outputTokens && left.cacheReadTokens === right.cacheReadTokens && left.cacheWriteTokens === right.cacheWriteTokens && left.reasoningTokens === right.reasoningTokens && (!left.modelId || !right.modelId || left.modelId === right.modelId);
-}
-function parseAttempts(values, primaryField, retryField) {
-  const primary = parseUsage(firstBytes(values, primaryField));
-  const attempts = [{ usage: primary, ordinal: 0 }];
-  let mirrorFound = false;
-  for (const [index, retry] of (values.get(retryField) || []).entries()) {
-    if (!Buffer.isBuffer(retry)) continue;
-    const retryFields = fields(retry, [2]);
-    const usage = parseUsage(firstBytes(retryFields, 2));
-    if (!usage) continue;
-    if (!mirrorFound && primary && sameCounters(primary, usage) && [...usage.ids].every(([kind, id]) => primary.ids.get(kind) === id)) {
-      mirrorFound = true;
-      continue;
-    }
-    attempts.push({ usage, ordinal: index + 1 });
-  }
-  return attempts.filter((attempt) => attempt.usage);
-}
-function parseGeneration(idx, blob) {
-  const root = fields(blob, [1, 2]);
-  const chatModel = firstBytes(root, 1);
-  if (!chatModel) throw new Error("Antigravity generation metadata is missing a model record");
-  const values = fields(chatModel, [3, 4, 9, 17, 19, 21]);
-  const timing = fields(firstBytes(values, 9), [4]);
-  return {
-    idx,
-    model: modelName(values, 19, 21),
-    modelId: uint(values, 3),
-    timestamp: timestamp(firstBytes(timing, 4)),
-    linkedSteps: stepIndexes(root),
-    attempts: parseAttempts(values, 4, 17)
-  };
-}
-function parseStep(idx, blob) {
-  const values = fields(blob, [1, 8, 9, 24, 28]);
-  const attempts = parseAttempts(values, 9, 28);
-  const model = fields(firstBytes(values, 24), [1, 7, 8, 12]);
-  return {
-    idx,
-    model: modelName(model, 12, 8),
-    modelId: uint(model, 1),
-    providerCode: uint(model, 7),
-    timestamp: timestamp(firstBytes(values, 1)) || timestamp(firstBytes(values, 8)),
-    attempts
-  };
-}
-function providerName(model, providerCode) {
-  if (model?.startsWith("gemini-")) return "Google";
-  if (model?.startsWith("claude-")) return "Anthropic";
-  if (model?.startsWith("gpt-")) return "OpenAI";
-  return GOOGLE_PROVIDERS.has(providerCode) ? "Google" : null;
-}
-function indexedValue(index, key, value) {
-  if (!index.has(key)) index.set(key, /* @__PURE__ */ new Set());
-  index.get(key).add(value);
-}
-function idKey(kind, id) {
-  return `${kind}:${id}`;
-}
-function identities(ids) {
-  return [...ids].map(([kind, id]) => idKey(kind, id));
-}
-function matchingIds(left, right) {
-  for (const kind of ["response", "provider"]) {
-    if (left.has(kind) && right.has(kind)) return left.get(kind) === right.get(kind);
-  }
-  return Boolean(left.get("message")) && left.get("message") === right.get("message");
-}
-function matchingAttempt(left, right, linked) {
-  if (!matchingIds(left.ids, right.ids)) return false;
-  return ["response", "provider"].some((kind) => left.ids.has(kind) && right.ids.has(kind)) || linked && sameCounters(left, right);
-}
-function conflictingProviderIds(left, right) {
-  for (const kind of ["response", "provider"]) {
-    if (left.has(kind) && right.has(kind)) return left.get(kind) !== right.get(kind);
-  }
-  return false;
-}
-function isIndexMirror(left, right) {
-  const conflicting = [...left.ids].some(([kind, id]) => right.ids.has(kind) && right.ids.get(kind) !== id);
-  return !conflicting && sameCounters(left, right);
-}
-function makeCall({ row, usage, models, startedAt, timestampRank, ids, location, generation, relatedModel }) {
-  const modelId = usage.modelId || row.modelId;
-  const explicitModel = !modelId || !row.modelId || modelId === row.modelId ? row.model : null;
-  const namedModel = explicitModel || relatedModel || models.get(modelId) || LEGACY_MODELS.get(modelId);
-  const provider = providerName(namedModel, usage.providerCode || row.providerCode);
-  const model = namedModel || (modelId && provider ? `antigravity-model-${modelId}` : null);
-  return {
-    ids,
-    location,
-    generation,
-    timestampRank,
-    modelRank: explicitModel ? 3 : namedModel ? 2 : model ? 1 : 0,
-    model,
-    provider,
-    startedAt,
-    inputTokens: usage.inputTokens,
-    outputTokens: usage.outputTokens,
-    cacheReadTokens: usage.cacheReadTokens,
-    cacheWriteTokens: usage.cacheWriteTokens,
-    reasoningTokens: usage.reasoningTokens,
-    totalTokens: usage.totalTokens
-  };
-}
-function earliestTimestamp(timestamps) {
-  return timestamps.filter(Boolean).sort()[0] || null;
-}
-function callsFromRows(generations, steps, conversationKey) {
-  const stepCalls = /* @__PURE__ */ new Map();
-  const stepIds = /* @__PURE__ */ new Map();
-  const stepTimes = /* @__PURE__ */ new Map();
-  const models = /* @__PURE__ */ new Map();
-  for (const row of [...generations, ...steps]) {
-    if (row.model && row.modelId && !models.has(row.modelId)) models.set(row.modelId, row.model);
-  }
-  for (const row of steps) {
-    if (row.timestamp) stepTimes.set(row.idx, row.timestamp);
-    for (const attempt of row.attempts) {
-      const record = { row, ...attempt };
-      indexedValue(stepCalls, row.idx, record);
-      for (const id of identities(attempt.usage.ids)) indexedValue(stepIds, id, record);
-    }
-  }
-  const matchedSteps = /* @__PURE__ */ new Set();
-  const calls = [];
-  for (const row of generations) {
-    const linked = row.linkedSteps.flatMap((index) => [...stepCalls.get(index) || []]);
-    const linkedTime = earliestTimestamp(row.linkedSteps.map((idx) => stepTimes.get(idx)));
-    for (const { usage, ordinal } of row.attempts) {
-      const related = new Set(
-        identities(usage.ids).flatMap((id) => [...stepIds.get(id) || []]).filter((step) => matchingAttempt(usage, step.usage, row.linkedSteps.includes(step.row.idx)))
-      );
-      for (const step of linked) {
-        if (step.ordinal === ordinal && isIndexMirror(usage, step.usage)) related.add(step);
-      }
-      const ids = new Map(usage.ids);
-      const matched = [];
-      for (const step of related) {
-        if (conflictingProviderIds(ids, step.usage.ids)) continue;
-        matched.push(step);
-        matchedSteps.add(step);
-        for (const [kind, id] of step.usage.ids) if (!ids.has(kind)) ids.set(kind, id);
-      }
-      const matchTime = earliestTimestamp(matched.map(({ row: step }) => step.timestamp));
-      const startedAt = row.timestamp || matchTime || linkedTime;
-      const location = ordinal === 0 && row.linkedSteps.length ? `step:${conversationKey}:${row.linkedSteps.reduce((min, idx) => Math.min(min, idx))}:0` : `generation:${conversationKey}:${row.idx}:${ordinal}`;
-      const relatedModel = matched.find(({ row: step }) => step.model && step.modelId && step.modelId === usage.modelId)?.row.model;
-      calls.push(makeCall({
-        row,
-        usage,
-        models,
-        startedAt,
-        ids,
-        location,
-        generation: true,
-        relatedModel,
-        timestampRank: row.timestamp ? 3 : matchTime ? 2 : linkedTime ? 1 : 0
-      }));
-    }
-  }
-  for (const attempts of stepCalls.values()) {
-    for (const step of attempts) {
-      if (matchedSteps.has(step)) continue;
-      const { row, usage, ordinal } = step;
-      calls.push(makeCall({
-        row,
-        usage,
-        models,
-        startedAt: row.timestamp,
-        ids: usage.ids,
-        location: `step:${conversationKey}:${row.idx}:${ordinal}`,
-        generation: false,
-        timestampRank: row.timestamp ? 2 : 0
-      }));
-    }
-  }
-  return calls;
-}
-function compareCalls(left, right) {
-  return right.ids.size - left.ids.size || Number(right.generation) - Number(left.generation) || right.timestampRank - left.timestampRank || right.modelRank - left.modelRank || right.totalTokens - left.totalTokens || left.location.localeCompare(right.location);
-}
-function canMergeCall(group, call) {
-  if (group.model.provider && call.provider && group.model.provider !== call.provider) return false;
-  if (group.ids.has("response") && call.ids.has("response")) {
-    return group.ids.get("response") === call.ids.get("response");
-  }
-  if (group.ids.has("provider") && call.ids.has("provider")) {
-    return group.ids.get("provider") === call.ids.get("provider");
-  }
-  return group.locations.has(call.location) && sameCounters(group.counts, call) && (group.ids.size === 0 || call.ids.size === 0 || matchingIds(group.ids, call.ids));
-}
-function deduplicateCalls(calls, now) {
-  const index = /* @__PURE__ */ new Map();
-  const groups = [];
-  for (const call of calls.sort(compareCalls)) {
-    const keys = [...identities(call.ids), call.location];
-    const candidates = new Set(keys.flatMap((key) => [...index.get(key) || []]));
-    let group = [...candidates].find((candidate) => canMergeCall(candidate, call));
-    if (!group) {
-      group = { ids: /* @__PURE__ */ new Map(), locations: /* @__PURE__ */ new Set(), counts: call, time: call, model: call };
-      groups.push(group);
-    }
-    for (const [kind, id] of call.ids) if (!group.ids.has(kind)) group.ids.set(kind, id);
-    group.locations.add(call.location);
-    for (const key of keys) indexedValue(index, key, group);
-    const current = group.counts;
-    if (call.generation && !current.generation || call.generation === current.generation && call.totalTokens > current.totalTokens) {
-      group.counts = call;
-    }
-    const timing = group.time;
-    if (call.timestampRank > timing.timestampRank || call.timestampRank === timing.timestampRank && call.startedAt < timing.startedAt) {
-      group.time = call;
-    }
-    if (call.provider && (!group.model.provider || call.modelRank > group.model.modelRank)) {
-      group.model = call;
-    }
-  }
-  const recentFrom = now.getTime() - ANTIGRAVITY_RETENTION_DAYS * 864e5;
-  const events = [];
-  let unattributedCalls = 0;
-  let excludedCalls = 0;
-  for (const group of groups) {
-    const startedAt = group.time.startedAt;
-    const time = Date.parse(startedAt);
-    if (Number.isFinite(time) && time < recentFrom) continue;
-    const { model, provider } = group.model;
-    if (provider === "Anthropic" || provider === "OpenAI") {
-      excludedCalls += 1;
-      continue;
-    }
-    const responseId = group.ids.get("response");
-    if (!startedAt || !model?.startsWith("gemini-") || provider !== "Google" || !responseId || time > now.getTime()) {
-      unattributedCalls += 1;
-      continue;
-    }
-    const digest2 = createHash2("sha256").update(`antigravity
-response:${responseId}`).digest("hex");
-    const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens, totalTokens } = group.counts;
-    events.push({
-      eventId: `agy-${digest2}`,
-      source: ANTIGRAVITY_SOURCE,
-      provider,
-      model,
-      startedAt,
-      inputTokens,
-      outputTokens,
-      cacheReadTokens,
-      cacheWriteTokens,
-      reasoningTokens,
-      totalTokens
-    });
-  }
-  events.sort((left, right) => left.startedAt.localeCompare(right.startedAt) || left.eventId.localeCompare(right.eventId));
-  return { events, unattributedCalls, excludedCalls };
-}
-function* executableCandidates(name, directories) {
-  const paths = new Set(directories.filter(Boolean).map((directory) => path2.resolve(directory, name)));
-  for (const candidate of paths) {
-    try {
-      accessSync(candidate, constants.X_OK);
-      yield candidate;
-    } catch {
-    }
-  }
-}
-function cliName(name) {
-  return process.platform === "win32" ? `${name}.exe` : name;
-}
-function cliCandidates(name, directories = []) {
-  return executableCandidates(cliName(name), [
-    ...directories,
-    ...(process.env.PATH || "").split(path2.delimiter)
-  ]);
-}
-async function sqliteRuntime({ sqliteOnly = false, nativeOnly = false } = {}) {
-  if (!sqliteOnly) {
-    try {
-      const { DatabaseSync } = await import("node:sqlite");
-      const database = new DatabaseSync(":memory:");
-      try {
-        const [row] = database.prepare("SELECT 1 AS ok").iterate();
-        if (row?.ok === 1) {
-          return { mode: "node:sqlite", DatabaseSync };
-        }
-      } finally {
-        database.close();
-      }
-    } catch {
-    }
-  }
-  if (!nativeOnly) {
-    const configured = process.env.TOKEN_USAGE_SQLITE_PATH;
-    const preferred = configured && path2.isAbsolute(configured) && path2.basename(configured).toLowerCase() === cliName("sqlite3") ? path2.dirname(configured) : null;
-    for (const sqlite of cliCandidates("sqlite3", [preferred, path2.dirname(process.execPath)])) {
-      const probe = spawnSync(sqlite, ["-init", devNull, "-batch", "-readonly", ":memory:", "SELECT 1;"], {
-        encoding: "utf8",
-        timeout: 2e3,
-        windowsHide: true
-      });
-      if (probe.status === 0 && probe.stdout?.trim() === "1") return { mode: "sqlite3", sqlite };
-    }
-  }
-  return { mode: null };
-}
-async function antigravitySqliteRuntime(options) {
-  const runtime = await sqliteRuntime(options);
-  return { mode: runtime.mode, executable: runtime.sqlite ?? null };
-}
-function usageQuery(withGeneration, withSteps, text = false) {
-  const maxBytes = text ? MAX_SQLITE_CLI_METADATA_BYTES : MAX_METADATA_BYTES;
-  const project = (column) => {
-    const projection = text ? `hex(${column})` : column;
-    return `CASE WHEN typeof(${column})='blob' AND length(${column})=0 THEN '-' WHEN typeof(${column})='blob' AND length(${column})<=${maxBytes} THEN ${projection} END`;
-  };
-  const index = "CASE WHEN typeof(idx)='integer' THEN idx END AS idx";
-  const generation = `SELECT 0 AS kind, ${index}, ${project("data")} AS blob FROM gen_metadata`;
-  const steps = `SELECT 1 AS kind, ${index}, ${project("metadata")} AS blob FROM steps WHERE metadata IS NOT NULL`;
-  return `${[withGeneration && generation, withSteps && steps].filter(Boolean).join(" UNION ALL ")} ORDER BY kind, idx;`;
-}
-var USAGE_TABLE_QUERY = "SELECT lower(name) AS name FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE IN ('gen_metadata','steps');";
-var SQLITE_READ_PRAGMAS = "PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;";
-function queryNative(runtime, filePath, visit) {
-  const database = new runtime.DatabaseSync(filePath, { readOnly: true });
-  try {
-    database.exec(`${SQLITE_READ_PRAGMAS} PRAGMA busy_timeout=1500; BEGIN;`);
-    const tables = new Set(database.prepare(USAGE_TABLE_QUERY).all().map(({ name }) => name));
-    if (!tables.size) return false;
-    const query = usageQuery(tables.has("gen_metadata"), tables.has("steps"));
-    for (const row of database.prepare(query).iterate()) visit(row);
-    return true;
-  } finally {
-    database.close();
-  }
-}
-function sqliteCliQuery(runtime, filePath, query) {
-  const result = spawnSync(runtime.sqlite, [
-    "-init",
-    devNull,
-    "-batch",
-    "-bail",
-    "-readonly",
-    "-noheader",
-    "-separator",
-    "	",
-    filePath,
-    `${SQLITE_READ_PRAGMAS} ${query}`
-  ], { encoding: "utf8", timeout: 8e3, maxBuffer: 128 * 1024 * 1024, windowsHide: true });
-  if (result.status !== 0) throw new Error("Antigravity SQLite metadata query failed");
-  return result.stdout;
-}
-function queryCli(runtime, filePath, visit) {
-  const tables = new Set(sqliteCliQuery(runtime, filePath, USAGE_TABLE_QUERY).trim().split(/\r?\n/));
-  const hasGeneration = tables.has("gen_metadata");
-  const hasSteps = tables.has("steps");
-  if (!hasGeneration && !hasSteps) return false;
-  const query = usageQuery(hasGeneration, hasSteps, true);
-  for (const line of sqliteCliQuery(runtime, filePath, query).split(/\r?\n/)) {
-    if (!line) continue;
-    const [kind, idx, blob] = line.split("	");
-    visit({ kind: Number(kind), idx: /^-?\d+$/.test(idx) ? Number(idx) : NaN, blob });
-  }
-  return true;
-}
-var PROFILE_ID = /^[a-f0-9]{64}$/;
-var SQLITE_FILE = /\.(?:db|sqlite3?)$/i;
-var LEGACY_CONVERSATION_FILE = /\.(?:pb|jsonl?)(?:\.gz)?$/i;
-var SQLITE_WAL_FILE = /\.(?:db|sqlite3?)-wal$/i;
-function t3AntigravityBase(homeDir) {
-  return path2.join(homeDir, ".t3", "userdata", "providers", "antigravity");
-}
-function t3AntigravityDirectory(homeDir, profileId) {
-  if (!PROFILE_ID.test(profileId || "")) throw new Error("T3 Antigravity \u5B9E\u4F8B\u6807\u8BC6\u65E0\u6548");
-  return path2.join(t3AntigravityBase(homeDir), profileId);
-}
-function emptyConversations(errors = 0) {
-  return { found: false, files: [], unsupported: [], errors };
-}
-function isWithinDirectory(directory, base) {
-  const relative = path2.relative(base, directory);
-  return relative !== "" && relative !== ".." && !relative.startsWith(`..${path2.sep}`) && !path2.isAbsolute(relative);
-}
-function isSameOrWithinDirectory(directory, base) {
-  return directory === base || isWithinDirectory(directory, base);
-}
-function overlapsAnyDirectory(target, bases) {
-  return bases.some(
-    (base) => Boolean(base) && (isSameOrWithinDirectory(target, base) || isWithinDirectory(base, target))
-  );
-}
-async function existingRealpath(target) {
-  try {
-    return await realpath(target);
-  } catch {
-    return null;
-  }
-}
-function standardStoragePaths(homeDir) {
-  const gemini = path2.join(homeDir, ".gemini");
-  return [
-    ["desktop", gemini, "antigravity"],
-    ["desktop", gemini, "antigravity-ide"],
-    ["desktop", path2.join(homeDir, ".config"), "antigravity"],
-    ["cli", gemini, "antigravity-cli"],
-    ["cli", gemini, "antigravity-acp"]
-  ];
-}
-async function t3ProfileIds(homeDir) {
-  try {
-    const entries = await readdir(t3AntigravityBase(homeDir), { withFileTypes: true });
-    return entries.filter((entry) => PROFILE_ID.test(entry.name)).map((entry) => entry.name).sort();
-  } catch {
-    return [];
-  }
-}
-async function forbiddenRelocationBases(homeDir, { excludeProfileId = null, excludeStandard = false } = {}) {
-  const candidates = [t3AntigravityBase(homeDir)];
-  const backupPath = path2.join(homeDir, ".gemini", "antigravity-backup");
-  if (excludeStandard) {
-    candidates.push(backupPath);
-  } else {
-    candidates.push(
-      path2.join(homeDir, ".gemini"),
-      path2.join(homeDir, ".config", "antigravity"),
-      backupPath,
-      ...standardStoragePaths(homeDir).map(([, base, storage]) => path2.join(base, storage))
-    );
-  }
-  for (const id of await t3ProfileIds(homeDir)) {
-    if (excludeProfileId && id === excludeProfileId) continue;
-    candidates.push(path2.join(t3AntigravityBase(homeDir), id, "antigravity-acp"));
-  }
-  const resolved = await Promise.all(candidates.map(existingRealpath));
-  return [...new Set(resolved.filter(Boolean))];
-}
-async function inspectConversations(base, storage, { allowRelocatedStorage = false, getForbiddenBases = null } = {}) {
-  const inventory = emptyConversations();
-  let root;
-  let rootExists = false;
-  try {
-    const realBase = await realpath(base);
-    const storagePath = path2.join(realBase, storage);
-    let realStorage;
-    try {
-      const storageStat = await lstat2(storagePath);
-      rootExists = true;
-      if (storageStat.isSymbolicLink()) {
-        if (!allowRelocatedStorage) return emptyConversations(1);
-        realStorage = await realpath(storagePath);
-        if (!(await lstat2(realStorage)).isDirectory() || path2.dirname(realStorage) === realStorage) {
-          return emptyConversations(1);
-        }
-        if (isSameOrWithinDirectory(realBase, realStorage)) return emptyConversations(1);
-        if (!isWithinDirectory(realStorage, realBase)) {
-          const forbiddenBases = getForbiddenBases ? await getForbiddenBases() : [];
-          if (overlapsAnyDirectory(realStorage, forbiddenBases)) return emptyConversations(1);
-        }
-      } else if (storageStat.isDirectory()) {
-        realStorage = await realpath(storagePath);
-        if (!isWithinDirectory(realStorage, realBase)) return emptyConversations(1);
-      } else {
-        return emptyConversations(1);
-      }
-    } catch (error) {
-      return emptyConversations(Number(rootExists || error.code !== "ENOENT"));
-    }
-    rootExists = false;
-    const designated = path2.join(realStorage, "conversations");
-    try {
-      const designatedStat = await lstat2(designated);
-      rootExists = true;
-      if (designatedStat.isSymbolicLink() || !designatedStat.isDirectory()) return emptyConversations(1);
-      root = await realpath(designated);
-      if (!isWithinDirectory(root, realStorage)) return emptyConversations(1);
-    } catch (error) {
-      return emptyConversations(Number(rootExists || error.code !== "ENOENT"));
-    }
-  } catch (error) {
-    return emptyConversations(Number(error.code !== "ENOENT"));
-  }
-  const pending = [root];
-  while (pending.length) {
-    const directory = pending.pop();
-    let entries;
-    try {
-      entries = await readdir(directory, { withFileTypes: true });
-      inventory.found = true;
-    } catch {
-      inventory.errors += 1;
-      continue;
-    }
-    const databaseNames = new Set(entries.filter((entry) => entry.isFile() && SQLITE_FILE.test(entry.name)).map((entry) => entry.name));
-    for (const entry of entries) {
-      const filePath = path2.join(directory, entry.name);
-      if (entry.isDirectory()) {
-        pending.push(filePath);
-      } else if (entry.isSymbolicLink()) {
-        inventory.errors += 1;
-      } else if (entry.isFile()) {
-        if (databaseNames.has(entry.name)) inventory.files.push(filePath);
-        else if (LEGACY_CONVERSATION_FILE.test(entry.name)) inventory.unsupported.push(filePath);
-        else if (SQLITE_WAL_FILE.test(entry.name) && !databaseNames.has(entry.name.replace(/-wal$/i, ""))) inventory.unsupported.push(filePath);
-      }
-    }
-  }
-  return inventory;
-}
-function hasConversations({ files, unsupported }) {
-  return files.length > 0 || unsupported.length > 0;
-}
-async function inspectT3Profile(homeDir, profileId) {
-  const directory = t3AntigravityDirectory(homeDir, profileId);
-  try {
-    if (!(await lstat2(directory)).isDirectory()) return emptyConversations(1);
-  } catch (error) {
-    return emptyConversations(Number(error.code !== "ENOENT"));
-  }
-  return inspectConversations(directory, "antigravity-acp", {
-    allowRelocatedStorage: true,
-    getForbiddenBases: () => forbiddenRelocationBases(homeDir, { excludeProfileId: profileId })
-  });
-}
-async function discoverT3Profiles(homeDir) {
-  let entries;
-  try {
-    entries = await readdir(t3AntigravityBase(homeDir), { withFileTypes: true });
-  } catch (error) {
-    return { profiles: [], errors: Number(error.code !== "ENOENT") };
-  }
-  const profileIds = entries.filter((entry) => PROFILE_ID.test(entry.name)).map((entry) => entry.name).sort();
-  const profiles = [];
-  let errors = 0;
-  for (const id of profileIds) {
-    const inventory = await inspectT3Profile(homeDir, id);
-    errors += inventory.errors;
-    if (hasConversations(inventory)) profiles.push({ id, inventory });
-  }
-  return { profiles, errors };
-}
-async function listAntigravityT3Profiles(homeDir) {
-  const { profiles } = await discoverT3Profiles(homeDir);
-  return profiles.map(({ id }) => id);
-}
-async function selectedLoginEmail(homeDir, selected, scope) {
-  try {
-    let profileId = selected;
-    const sources = [];
-    if (!profileId && scope !== "default") {
-      const selection = await antigravitySourceSelection(homeDir);
-      if (selection?.required) return null;
-      if (!selection?.hasDefault && selection?.profiles?.length === 1) profileId = selection.profiles[0];
-    }
-    if (profileId) {
-      sources.push(t3QuotaSource(t3AntigravityDirectory(homeDir, profileId)));
-    } else {
-      const active = [];
-      for (const [, base, storage] of standardStoragePaths(homeDir)) {
-        const directory = path2.join(base, storage);
-        if (lstatSync(path2.join(directory, "conversations"), { throwIfNoEntry: false })) active.push(directory);
-      }
-      if (!active.length || lstatSync(
-        path2.join(homeDir, ".gemini", "antigravity-unified-session"),
-        { throwIfNoEntry: false }
-      )) return null;
-      const name = "antigravity-oauth-token";
-      for (const directory of active) {
-        if (await realpath(directory) !== path2.join(await realpath(homeDir), path2.relative(homeDir, directory))) return null;
-        if ([name + "-unified", name + "-unified-session"].some((file) => lstatSync(path2.join(directory, file), { throwIfNoEntry: false }))) return null;
-        sources.push({ directory, name });
-      }
-    }
-    const emails = /* @__PURE__ */ new Set();
-    for (const source of sources) {
-      if (!source) return null;
-      const file = path2.join(source.directory, source.name);
-      const stat2 = await lstat2(file);
-      if (!stat2.isFile() || stat2.size > 65536) return null;
-      const email = JSON.parse(readFileSync(file, "utf8")).id_token_email;
-      if (typeof email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(email.trim())) return null;
-      emails.add(email.trim().toLowerCase());
-    }
-    return emails.size === 1 ? emails.values().next().value : null;
-  } catch {
-    return null;
-  }
-}
-async function compareFamilyLogin(homeDir, selected, scope, binding) {
-  const email = await selectedLoginEmail(homeDir, selected, scope);
-  if (!email) return "unavailable";
-  const value = createHash2("sha256").update(binding.bindingId + "\n" + email).digest("hex");
-  return value === binding.expectedDigest ? "matched" : "mismatch";
-}
-async function matchFamilyRoster(homeDir, selected, scope, offer) {
-  if (typeof offer?.id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(offer.id) || typeof offer.salt !== "string" || !/^[a-f0-9]{64}$/.test(offer.salt) || !Array.isArray(offer.choices) || !offer.choices.length || offer.choices.length > 6 || new Set(offer.choices).size !== offer.choices.length || !offer.choices.every((item) => typeof item === "string" && /^[a-f0-9]{64}$/.test(item))) return null;
-  const email = await selectedLoginEmail(homeDir, selected, scope);
-  if (!email) return { state: "unavailable" };
-  const digest2 = (kind) => createHash2("sha256").update(kind + "\n" + offer.salt + "\n" + email).digest("hex");
-  if (!offer.choices.includes(digest2("candidate"))) return { state: "outside" };
-  return { state: "matched", reply: { id: offer.id, proof: digest2("confirm") } };
-}
-function matchesLogin(bytes, digest2) {
-  const email = JSON.parse(bytes.toString("utf8")).id_token_email;
-  return typeof email === "string" && email.trim().length > 0 && createHash2("sha256").update(email.trim().toLowerCase()).digest("hex") === digest2;
-}
-async function verifyCombinedLogin(homeDir, profileId, digest2) {
-  const rejected = new Error("Antigravity account or source verification failed. Upload blocked.");
-  try {
-    if (!PROFILE_ID.test(digest2 || "")) throw rejected;
-    const profile = path2.join(t3AntigravityDirectory(homeDir, profileId), "antigravity-acp");
-    const cli = path2.join(homeDir, ".gemini", "antigravity-cli");
-    const marker = path2.join(homeDir, ".gemini", "antigravity-unified-session");
-    const token = path2.join(profile, "antigravity-oauth-token");
-    if (await realpath(profile) !== profile || await realpath(cli) !== cli || !(await lstat2(marker)).isFile() || !(await lstat2(token)).isFile() || t3QuotaSource(path2.dirname(profile))?.name !== "antigravity-oauth-token" || !matchesLogin(readFileSync(token), digest2)) throw rejected;
-    for (const name of ["antigravity-oauth-token", "antigravity-oauth-token-unified"]) {
-      if (lstatSync(path2.join(cli, name), { throwIfNoEntry: false })) throw rejected;
-    }
-    const result = spawnSync(
-      "/usr/bin/secret-tool",
-      ["lookup", "service", "gemini", "username", "antigravity-unified"],
-      { timeout: 5e3, maxBuffer: 65536, stdio: ["ignore", "pipe", "ignore"] }
-    );
-    if (result.status !== 0 || !matchesLogin(result.stdout, digest2)) throw rejected;
-  } catch {
-    throw rejected;
-  }
-}
-async function discoverCombined(homeDir, profileId) {
-  const profile = t3AntigravityDirectory(homeDir, profileId);
-  const [t3, cli] = await Promise.all([
-    inspectConversations(profile, "antigravity-acp"),
-    inspectConversations(path2.join(homeDir, ".gemini"), "antigravity-cli")
-  ]);
-  if (!t3.files.length || !cli.files.length || t3.errors || cli.errors) {
-    throw new Error("Both Antigravity sources must be readable.");
-  }
-  return {
-    roots: { t3: true, cli: true },
-    files: [.../* @__PURE__ */ new Set([...t3.files, ...cli.files])],
-    unsupported: [...t3.unsupported, ...cli.unsupported],
-    errors: 0,
-    scope: "t3+cli",
-    t3Candidates: 1,
-    profileRequired: false,
-    sourceFiles: { t3: t3.files.length, cli: cli.files.length }
-  };
-}
-async function discoverDatabases(homeDir, t3Profile, scope) {
-  if (scope === "t3+cli") return discoverCombined(homeDir, t3Profile);
-  const defaultOnly = scope === "default";
-  if (t3Profile) {
-    if (defaultOnly) throw new Error("Antigravity source selection is ambiguous");
-    const inventory = await inspectT3Profile(homeDir, t3Profile);
-    return {
-      ...inventory,
-      roots: { t3: inventory.found },
-      scope: "t3",
-      t3Candidates: Number(hasConversations(inventory)),
-      profileRequired: false
-    };
-  }
-  const gemini = path2.join(homeDir, ".gemini");
-  const locations = standardStoragePaths(homeDir);
-  const standardForbidden = () => forbiddenRelocationBases(homeDir, { excludeStandard: true });
-  const [inventories, backup, t3] = await Promise.all([
-    Promise.all(locations.map(
-      ([, base, storage]) => inspectConversations(base, storage, {
-        allowRelocatedStorage: true,
-        getForbiddenBases: standardForbidden
-      })
-    )),
-    inspectConversations(gemini, "antigravity-backup"),
-    defaultOnly ? { profiles: [], errors: 0 } : discoverT3Profiles(homeDir)
-  ]);
-  const roots = { desktop: false, cli: false };
-  const files = /* @__PURE__ */ new Set();
-  const unsupported = new Set(backup.unsupported);
-  let defaultErrors = 0;
-  for (const [index, inventory] of inventories.entries()) {
-    const scope2 = locations[index][0];
-    roots[scope2] ||= inventory.found;
-    defaultErrors += inventory.errors;
-    for (const file of inventory.files) files.add(file);
-    for (const file of inventory.unsupported) unsupported.add(file);
-  }
-  const defaultActive = inventories.some(hasConversations);
-  for (const file of backup.files) {
-    if (!files.has(file)) unsupported.add(file);
-  }
-  const { profiles } = t3;
-  const t3Candidates = profiles.length;
-  const profileRequired = t3Candidates > 1 || defaultActive && t3Candidates > 0;
-  const selection = { hasDefault: defaultActive, profiles: profiles.map(({ id }) => id), required: profileRequired };
-  if (!defaultActive && !defaultErrors && !t3.errors && t3Candidates === 1) {
-    const { inventory } = profiles[0];
-    return {
-      ...inventory,
-      roots: { t3: true },
-      scope: "t3",
-      t3Candidates,
-      profileRequired,
-      selection,
-      unsupported: [.../* @__PURE__ */ new Set([...unsupported, ...inventory.unsupported])],
-      errors: inventory.errors + backup.errors
-    };
-  }
-  return {
-    files: [...files],
-    roots,
-    unsupported: [...unsupported],
-    scope: !defaultActive && (profileRequired || t3.errors || t3Candidates > 0) ? null : "default",
-    errors: defaultErrors + backup.errors + t3.errors,
-    t3Candidates,
-    profileRequired,
-    selection
-  };
-}
-async function antigravitySourceSelection(homeDir) {
-  const { selection } = await discoverDatabases(homeDir);
-  return selection;
-}
-function scanState({
-  profileRequired,
-  files,
-  sqlite,
-  supportedFiles,
-  failedFiles,
-  unsupportedFiles,
-  unsupportedSessions,
-  invalidRows,
-  unattributedCalls
-}) {
-  if (profileRequired) return "profile_required";
-  if (files && !sqlite) return "sqlite_unavailable";
-  if (failedFiles || invalidRows || unattributedCalls) return "partial";
-  if (supportedFiles) return unsupportedFiles || unsupportedSessions ? "partial" : "complete";
-  return unsupportedFiles || unsupportedSessions ? "unsupported" : "no_source";
-}
-async function readAntigravityUsage({ homeDir, now, sqliteOnly = false, t3Profile, scope: requestedScope }) {
-  const discovery = await discoverDatabases(homeDir, t3Profile, requestedScope);
-  const { files, roots, errors, unsupported, scope, t3Candidates, profileRequired } = discovery;
-  const runtime = await sqliteRuntime({ sqliteOnly });
-  const calls = [];
-  let failedFiles = errors;
-  let supportedFiles = 0;
-  let unsupportedFiles = 0;
-  let invalidRows = 0;
-  const verifiedConversations = /* @__PURE__ */ new Set();
-  if (runtime.mode) {
-    const query = runtime.DatabaseSync ? queryNative : queryCli;
-    for (const filePath of files.sort()) {
-      const generations = [];
-      const steps = [];
-      try {
-        const exists = query(runtime, filePath, (row) => {
-          if (row.blob === "-") return;
-          try {
-            if (!row.blob || !Number.isSafeInteger(row.idx)) throw new Error("Invalid Antigravity metadata row");
-            const blob = typeof row.blob === "string" ? Buffer.from(row.blob, "hex") : Buffer.from(row.blob.buffer, row.blob.byteOffset, row.blob.byteLength);
-            const metadata = row.kind === 0 ? parseGeneration(row.idx, blob) : parseStep(row.idx, blob);
-            (row.kind === 0 ? generations : steps).push(metadata);
-          } catch {
-            invalidRows += 1;
-          }
-        });
-        if (exists) {
-          supportedFiles += 1;
-          if (generations.length || steps.length) verifiedConversations.add(filePath.replace(SQLITE_FILE, ""));
-        } else {
-          unsupportedFiles += 1;
-        }
-      } catch {
-        failedFiles += 1;
-        continue;
-      }
-      const conversation = path2.basename(filePath).replace(SQLITE_FILE, "");
-      for (const call of callsFromRows(generations, steps, conversation)) calls.push(call);
-    }
-  }
-  const { events, unattributedCalls, excludedCalls } = deduplicateCalls(calls, now || /* @__PURE__ */ new Date());
-  const coverage = {
-    ...discovery.sourceFiles ? { sourceFiles: discovery.sourceFiles } : {},
-    roots,
-    sqlite: runtime.mode,
-    scope,
-    files: files.length,
-    supportedFiles,
-    failedFiles,
-    unsupportedFiles,
-    unsupportedSessions: unsupported.filter((filePath) => !LEGACY_CONVERSATION_FILE.test(filePath) || !verifiedConversations.has(filePath.replace(LEGACY_CONVERSATION_FILE, ""))).length,
-    invalidRows,
-    unattributedCalls,
-    excludedCalls,
-    t3Candidates
-  };
-  const state = scanState({ ...coverage, profileRequired });
-  return { events, ...coverage, state, complete: state === "complete" };
-}
-function agyExecutable(homeDir) {
-  const directories = [path2.join(homeDir, ".local", "bin")];
-  if (process.platform === "win32") {
-    const local = process.env.LOCALAPPDATA || path2.join(homeDir, "AppData", "Local");
-    directories.push(path2.join(local, "agy", "bin"));
-  }
-  return cliCandidates("agy", directories).next().value ?? null;
-}
-async function antigravityDoctor(homeDir, t3Profile, { scope } = {}) {
-  const { events, ...coverage } = await readAntigravityUsage({ homeDir, t3Profile, scope });
-  return { ...coverage, agy: Boolean(agyExecutable(homeDir)) };
-}
-function parseAntigravityQuota(value, observedAt = /* @__PURE__ */ new Date()) {
-  if (value?.status !== "SUCCESS" || value?.command?.name !== "usage") return null;
-  const groups = value?.command?.data?.groups;
-  if (!Array.isArray(groups) || Number.isNaN(observedAt.getTime())) return null;
-  const windows = /* @__PURE__ */ new Map();
-  for (const group of groups) {
-    const name = group?.name;
-    if (typeof name !== "string" || !/\bgemini\b/i.test(name) || !/^[a-z0-9][a-z0-9 .()+&/-]{0,47}$/i.test(name) || !Array.isArray(group.buckets)) continue;
-    for (const bucket of group.buckets) {
-      const window = bucket?.window;
-      const remainingFraction = bucket?.remaining_fraction;
-      if (typeof window !== "string" || !/^[a-z0-9][a-z0-9_-]{0,31}$/i.test(window) || typeof remainingFraction !== "number" || !Number.isFinite(remainingFraction) || remainingFraction < 0 || remainingFraction > 1) continue;
-      let resetAt = null;
-      const time = bucket.reset_time;
-      if (time !== void 0 && time !== null && time !== "") {
-        if (typeof time !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(time) || !Number.isFinite(Date.parse(time))) continue;
-        if (Date.parse(time) > 0) resetAt = new Date(time).toISOString();
-      }
-      const key = `${name}
-${window}`;
-      if (!windows.has(key)) windows.set(key, { group: name, window, remainingFraction, resetAt });
-    }
-  }
-  if (!windows.size || windows.size > 20) return null;
-  return { observedAt: observedAt.toISOString(), windows: [...windows.values()] };
-}
-function t3QuotaSource(profile) {
-  const regular = "antigravity-oauth-token";
-  const unified = `${regular}-unified`;
-  const session = `${unified}-session`;
-  const unifiedLogin = ["", "1", "true", "on"].includes((process.env.AGY_UNIFIED_LOGIN ?? "").trim().toLowerCase());
-  for (const directory of [
-    path2.join(profile, "antigravity-acp"),
-    path2.join(profile, "usage-home", ".gemini", "antigravity-cli")
-  ]) {
-    const stat2 = (name2) => lstatSync(path2.join(directory, name2), { throwIfNoEntry: false });
-    const useUnified = unifiedLogin && Boolean(stat2(session));
-    const name = useUnified ? unified : regular;
-    const source = stat2(name);
-    if (source?.isFile()) return { directory, name, session: useUnified ? session : null };
-    if (useUnified || source) return null;
-  }
-  return null;
-}
-async function readAntigravityQuota(homeDir, t3Profile, digest2) {
-  const agy = agyExecutable(homeDir);
-  if (!agy) return null;
-  if (!t3Profile) return runQuotaProbe(agy, homeDir);
-  const source = t3QuotaSource(t3AntigravityDirectory(homeDir, t3Profile));
-  if (!source) return null;
-  const usageHome = mkdtempSync(path2.join(tmpdir(), "lexmet-agy-usage-"));
-  try {
-    chmodSync(usageHome, 448);
-    const cli = path2.join(usageHome, ".gemini", "antigravity-cli");
-    mkdirSync(cli, { recursive: true, mode: 448 });
-    const target = path2.join(cli, source.name);
-    copyFileSync(path2.join(source.directory, source.name), target, constants.COPYFILE_EXCL);
-    chmodSync(target, 384);
-    if (digest2 && !matchesLogin(readFileSync(target), digest2)) return null;
-    if (source.session) writeFileSync(path2.join(cli, source.session), "", { mode: 384, flag: "wx" });
-    return await runQuotaProbe(agy, usageHome, true);
-  } finally {
-    rmSync(usageHome, { recursive: true, force: true, maxRetries: 3 });
-  }
-}
-function runQuotaProbe(agy, cwd, isolated = false) {
-  let env;
-  if (isolated) {
-    env = { ...process.env };
-    for (const key of Object.keys(env)) {
-      if (/^(?:GEMINI_.*|GOOGLE_API_KEY|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_.*|GOOGLE_GENAI_USE_VERTEXAI|GCLOUD_PROJECT|CLOUDSDK_CORE_PROJECT|AGY_ACP_.*)$/i.test(key)) {
-        delete env[key];
-      }
-    }
-    Object.assign(env, {
-      HOME: cwd,
-      USERPROFILE: cwd,
-      SSH_CONNECTION: env.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
-      AGY_ACP_FORCE_FILE_STORAGE: "1",
-      AGY_CLI_DISABLE_AUTO_UPDATE: "true"
-    });
-  }
-  return new Promise((resolve) => {
-    const args = isolated ? ["--log-file", devNull, "usage", "--json"] : ["usage", "--json"];
-    const child = execFile(agy, args, {
-      cwd,
-      env,
-      encoding: "utf8",
-      timeout: 15e3,
-      killSignal: "SIGKILL",
-      maxBuffer: 256 * 1024,
-      windowsHide: true
-    }, (error, stdout) => {
-      if (error) return resolve(null);
-      try {
-        resolve(parseAntigravityQuota(JSON.parse(stdout)));
-      } catch {
-        resolve(null);
-      }
-    });
-    child.stdin.end();
-  });
-}
-
 // src/token-usage-collector.mjs
 import { gzipSync } from "node:zlib";
-var VERSION = "0.4.9";
+var VERSION = "0.5.0";
 var PRICING_VERSION = generated_pricing_catalog_default.catalogVersion;
 var STATE_VERSION = 7;
 var PAIR_URL = "https://api.lexmet.com/api/token/v1/devices/pair";
@@ -4286,17 +5319,17 @@ var CLAUDE_PROJECTION_PATHS = [
   "$.message.usage.cache_creation.ephemeral_1h_input_tokens"
 ];
 var HERMES_API_CALL_PATTERN = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}) INFO \[([^\]]+)\] agent\.conversation_loop: API call #[^:]+: model=(\S+) provider=(\S+) in=(\d+) out=(\d+) total=(\d+)(?: latency=\S+s)?(?: cache=(\d+)\/\d+ \([^)]*\))?/;
-var HOME_DIR = path3.resolve(process.env.TOKEN_USAGE_HOME || homedir());
-var DATA_DIR = process.env.TOKEN_USAGE_DATA_DIR ? path3.resolve(process.env.TOKEN_USAGE_DATA_DIR) : process.platform === "win32" ? path3.join(
-  process.env.LOCALAPPDATA || path3.join(HOME_DIR, "AppData", "Local"),
+var HOME_DIR = path4.resolve(process.env.TOKEN_USAGE_HOME || homedir3());
+var DATA_DIR = process.env.TOKEN_USAGE_DATA_DIR ? path4.resolve(process.env.TOKEN_USAGE_DATA_DIR) : process.platform === "win32" ? path4.join(
+  process.env.LOCALAPPDATA || path4.join(HOME_DIR, "AppData", "Local"),
   "TokenUsage"
-) : path3.join(HOME_DIR, ".token-usage");
-var CONFIG_PATH = path3.join(DATA_DIR, "config.json");
-var STATE_PATH = path3.join(DATA_DIR, "state.json");
-var ANTIGRAVITY_STATE_PATH = path3.join(DATA_DIR, "antigravity-state.json");
-var STATUS_PATH = path3.join(DATA_DIR, "status.json");
-var LOG_PATH = path3.join(DATA_DIR, "collector.log");
-var RUN_LOCK_DIR = path3.join(DATA_DIR, ".sync-lock");
+) : path4.join(HOME_DIR, ".token-usage");
+var CONFIG_PATH = path4.join(DATA_DIR, "config.json");
+var STATE_PATH = path4.join(DATA_DIR, "state.json");
+var ANTIGRAVITY_STATE_PATH = path4.join(DATA_DIR, "antigravity-state.json");
+var STATUS_PATH = path4.join(DATA_DIR, "status.json");
+var LOG_PATH = path4.join(DATA_DIR, "collector.log");
+var RUN_LOCK_DIR = path4.join(DATA_DIR, ".sync-lock");
 function asObject(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : null;
 }
@@ -4307,9 +5340,9 @@ function normalizedModelName(value) {
   return String(value || "").trim().toLowerCase().replace(/[._\s]+/g, "-").replace(/-+/g, "-");
 }
 var catalogModelNames = /* @__PURE__ */ new Map();
-for (const modelName2 of Object.keys(generated_pricing_catalog_default.models)) {
-  catalogModelNames.set(modelName2.toLowerCase(), modelName2);
-  catalogModelNames.set(normalizedModelName(modelName2), modelName2);
+for (const modelName3 of Object.keys(generated_pricing_catalog_default.models)) {
+  catalogModelNames.set(modelName3.toLowerCase(), modelName3);
+  catalogModelNames.set(normalizedModelName(modelName3), modelName3);
 }
 for (const [alias, target] of Object.entries(generated_pricing_catalog_default.aliases || {})) {
   catalogModelNames.set(alias.toLowerCase(), target);
@@ -4323,9 +5356,9 @@ function catalogEntryForModel(model) {
   return entry ? { canonical, ...entry } : null;
 }
 function componentCostMicros(tokens, rateMicrosPerMillion) {
-  const count = BigInt(numberValue(tokens));
+  const count2 = BigInt(numberValue(tokens));
   const rate = BigInt(numberValue(rateMicrosPerMillion));
-  return Number((count * rate + 500000n) / 1000000n);
+  return Number((count2 * rate + 500000n) / 1000000n);
 }
 function estimateApiCost({
   provider,
@@ -4499,7 +5532,7 @@ async function* zstdFrameChunks(input) {
   if (!sawFrame) throw new Error("\u6CA1\u6709\u627E\u5230\u538B\u7F29\u5E27");
 }
 function requireZstdSupport() {
-  if (typeof zlib.createZstdDecompress !== "function") {
+  if (typeof zlib3.createZstdDecompress !== "function") {
     throw new Error(`\u5F53\u524D Node.js ${process.version} \u4E0D\u652F\u6301\u8BFB\u53D6 Codex .jsonl.zst \u65E5\u5FD7\uFF0C\u8BF7\u5347\u7EA7 Node.js`);
   }
 }
@@ -4614,12 +5647,12 @@ async function readProjectedJsonLines(filePath, paths, visitor) {
     await finishRecord();
   }
   if (!compressed) {
-    await readRecords(createReadStream(filePath));
+    await readRecords(createReadStream2(filePath));
     return;
   }
   requireZstdSupport();
   try {
-    await pipeline(createReadStream(filePath), zstdFrameChunks, zlib.createZstdDecompress(), readRecords);
+    await pipeline2(createReadStream2(filePath), zstdFrameChunks, zlib3.createZstdDecompress(), readRecords);
   } catch (error) {
     throw new Error(`\u65E0\u6CD5\u5B8C\u6574\u8BFB\u53D6 Codex .jsonl.zst \u65E5\u5FD7\uFF08${error.code || error.message}\uFF09`, { cause: error });
   }
@@ -4637,7 +5670,7 @@ function projectedUsage(record, prefix, fieldNames) {
   return found ? usage : null;
 }
 async function parseCodexFile(filePath) {
-  let sessionId = path3.basename(filePath).replace(CODEX_LOG_SUFFIX, "");
+  let sessionId = path4.basename(filePath).replace(CODEX_LOG_SUFFIX, "");
   let startedAt = null;
   let endedAt = null;
   let model = "unknown";
@@ -4748,7 +5781,7 @@ async function parseCodexFile(filePath) {
   };
 }
 async function parseClaudeFile(filePath) {
-  let sessionId = path3.basename(filePath, ".jsonl");
+  let sessionId = path4.basename(filePath, ".jsonl");
   let startedAt = null;
   let endedAt = null;
   let model = "unknown";
@@ -4867,7 +5900,7 @@ async function parseHermesLogFile(filePath) {
   const records = [];
   let content = "";
   try {
-    content = await readFile2(filePath, "utf8");
+    content = await readFile3(filePath, "utf8");
   } catch {
     return records;
   }
@@ -5096,12 +6129,12 @@ function usageDelta(current, previous) {
 function dailyEventKey({ source, sessionId, date, model, pricingTier }) {
   return [source, sessionId, date, model, pricingTier].join("\n");
 }
-function addDailyUsage(buckets, identity, timestamp2, usage) {
+function addDailyUsage(buckets, identity2, timestamp2, usage) {
   const date = dateInShanghai(timestamp2);
   if (!date || usage.totalTokens <= 0) return;
   const priced = estimateApiCost({
-    provider: identity.provider,
-    model: identity.model,
+    provider: identity2.provider,
+    model: identity2.model,
     inputTokens: usage.inputTokens,
     outputTokens: usage.outputTokens,
     cacheReadTokens: usage.cacheReadTokens,
@@ -5110,9 +6143,9 @@ function addDailyUsage(buckets, identity, timestamp2, usage) {
     cacheWrite1hTokens: usage.cacheWrite1hTokens
   });
   const pricingTier = priced?.longContext ? "long_context" : "standard";
-  const key = dailyEventKey({ ...identity, date, pricingTier });
+  const key = dailyEventKey({ ...identity2, date, pricingTier });
   const existing = buckets.get(key) || {
-    ...identity,
+    ...identity2,
     date,
     pricingTier,
     startedAt: timestamp2,
@@ -5194,7 +6227,7 @@ function finalizeDailyEvents(buckets) {
   );
 }
 async function readCodexUsagePoints(filePath) {
-  let sessionId = path3.basename(filePath).replace(CODEX_LOG_SUFFIX, "");
+  let sessionId = path4.basename(filePath).replace(CODEX_LOG_SUFFIX, "");
   let model = "unknown";
   let modelProvider = "";
   let forkedFromId = null;
@@ -5436,7 +6469,7 @@ function codexReplayBoundary(rollout, sessionsById) {
   };
 }
 async function readClaudeUsagePoints(filePath) {
-  let sessionId = path3.basename(filePath, ".jsonl");
+  let sessionId = path4.basename(filePath, ".jsonl");
   const points = [];
   await readProjectedJsonLines(filePath, CLAUDE_PROJECTION_PATHS, (record) => {
     if (typeof record.sessionId === "string") {
@@ -5572,13 +6605,13 @@ async function listFilesMatching(root, predicate) {
     const current = pending.pop();
     let entries;
     try {
-      entries = await readdir2(current, { withFileTypes: true });
+      entries = await readdir3(current, { withFileTypes: true });
     } catch (error) {
       if (current === root && error.code === "ENOENT") continue;
       throw new Error(`\u65E0\u6CD5\u5B8C\u6574\u626B\u63CF\u65E5\u5FD7\u76EE\u5F55\uFF08${error.code || "\u8BFB\u53D6\u5931\u8D25"}\uFF09`, { cause: error });
     }
     for (const entry of entries) {
-      const fullPath = path3.join(current, entry.name);
+      const fullPath = path4.join(current, entry.name);
       if (entry.isDirectory()) {
         pending.push(fullPath);
       } else if (entry.isFile() && predicate(entry.name, fullPath)) {
@@ -5590,8 +6623,8 @@ async function listFilesMatching(root, predicate) {
 }
 async function listHermesLogFiles() {
   const roots = [
-    path3.join(HOME_DIR, ".hermes", "logs"),
-    path3.join(HOME_DIR, ".hermes", "profiles")
+    path4.join(HOME_DIR, ".hermes", "logs"),
+    path4.join(HOME_DIR, ".hermes", "profiles")
   ];
   const files = [];
   for (const root of roots) {
@@ -5606,13 +6639,13 @@ async function listHermesLogFiles() {
 }
 async function readJson(filePath, fallback) {
   try {
-    return JSON.parse(await readFile2(filePath, "utf8"));
+    return JSON.parse(await readFile3(filePath, "utf8"));
   } catch {
     return fallback;
   }
 }
 async function writePrivateJson(filePath, value) {
-  await mkdir(path3.dirname(filePath), { recursive: true });
+  await mkdir(path4.dirname(filePath), { recursive: true });
   await writeFile2(filePath, `${JSON.stringify(value, null, 2)}
 `, {
     encoding: "utf8",
@@ -5650,18 +6683,18 @@ async function removeEmptyRunLock() {
   }
 }
 async function clearAbandonedRunLock() {
-  const markers = await readdir2(RUN_LOCK_DIR).catch((error) => {
+  const markers = await readdir3(RUN_LOCK_DIR).catch((error) => {
     if (error.code === "ENOENT") return null;
     throw error;
   });
   if (!markers) return true;
-  if (!markers.length && Date.now() - (await stat(RUN_LOCK_DIR).catch(() => ({ mtimeMs: 0 }))).mtimeMs < 5e3) {
+  if (!markers.length && Date.now() - (await stat3(RUN_LOCK_DIR).catch(() => ({ mtimeMs: 0 }))).mtimeMs < 5e3) {
     return false;
   }
   for (const name of markers) {
     const match = /^(\d+)-[a-f0-9-]{36}$/.exec(name);
     if (!match || isProcessRunning(Number(match[1]))) return false;
-    await rm2(path3.join(RUN_LOCK_DIR, name), { force: true });
+    await rm2(path4.join(RUN_LOCK_DIR, name), { force: true });
   }
   return removeEmptyRunLock();
 }
@@ -5679,9 +6712,9 @@ async function tryLockRun() {
     }
   }
   const name = `${process.pid}-${randomUUID()}`;
-  const marker = path3.join(RUN_LOCK_DIR, name);
+  const marker = path4.join(RUN_LOCK_DIR, name);
   await writeFile2(marker, "", { flag: "wx", mode: 384 });
-  const markers = await readdir2(RUN_LOCK_DIR);
+  const markers = await readdir3(RUN_LOCK_DIR);
   if (markers.length === 1 && markers[0] === name) return marker;
   await rm2(marker, { force: true });
   await removeEmptyRunLock();
@@ -5708,17 +6741,17 @@ async function withRunLock(task, { wait = false } = {}) {
   }
 }
 async function fileSignature(filePath) {
-  const metadata = await stat(filePath);
+  const metadata = await stat3(filePath);
   return `${metadata.size}:${Math.trunc(metadata.mtimeMs)}`;
 }
 function stateFileKey(sourceId, root, filePath) {
-  const relativePath = path3.relative(root, filePath).split(path3.sep).join("/");
+  const relativePath = path4.relative(root, filePath).split(path4.sep).join("/");
   const digest2 = createHash3("sha256").update(relativePath, "utf8").digest("hex");
   return `${sourceId}:${digest2}`;
 }
-function sessionStateKey(event) {
-  return createHash3("sha256").update(`${event.source}
-${event.eventId}`, "utf8").digest("hex");
+function sessionStateKey(event2) {
+  return createHash3("sha256").update(`${event2.source}
+${event2.eventId}`, "utf8").digest("hex");
 }
 function earliestIso(left, right) {
   if (!left) return right || null;
@@ -5752,14 +6785,83 @@ function mergeUsageSnapshots(previous, incoming) {
 function usageSnapshotChanged(previous, next) {
   return JSON.stringify(previous || null) !== JSON.stringify(next || null);
 }
-async function scanUsage({ ignoreState = false } = {}) {
+var personalReaders = [
+  [readNativeJson, ["Gemini CLI", "WorkBuddy", "CodeBuddy", "OpenClaw", "pi", "Cola"]],
+  [readNativeSqlite, ["OpenCode", "DeepSeek Harness", "Devin"]],
+  [readPersonalAntigravity, ["Antigravity"]]
+];
+var personalTools = new Set(personalReaders.flatMap(([, names]) => names));
+async function personalDailyUsage(homeDir, previous = /* @__PURE__ */ new Map(), now = Date.now()) {
+  const buckets = /* @__PURE__ */ new Map();
+  const failed = /* @__PURE__ */ new Set();
+  let files = 0;
+  for (const [read, sources] of personalReaders) {
+    const emit = (row) => {
+      if (!sources.includes(row.source)) throw new Error("Unknown local source");
+      const {
+        source,
+        startedAt,
+        inputTokens,
+        outputTokens,
+        cacheReadTokens = 0,
+        cacheWriteTokens = 0,
+        reasoningTokens = 0
+      } = row;
+      const time = Date.parse(startedAt);
+      if (!Number.isFinite(time) || time > now || time < Date.UTC(2020, 0) || ![
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+        reasoningTokens,
+        inputTokens + outputTokens
+      ].every((n) => Number.isSafeInteger(n) && n >= 0)) {
+        failed.add(source);
+        return;
+      }
+      const model = typeof row.model === "string" && /^[a-z0-9_. :/()+-]{1,96}$/i.test(row.model) && !/(^|[ :])(\/|[a-z]:\/|\.{1,2}\/)|\/\/|\.(?:jsonl?|sqlite|pem)\b|\b(?:sk-|AIza|Bearer )/i.test(row.model) ? row.model.trim() || "unknown" : "unknown";
+      const readCount = Math.min(cacheReadTokens, inputTokens);
+      const writeCount = Math.min(cacheWriteTokens, inputTokens - readCount);
+      addDailyUsage(
+        buckets,
+        { source, model, provider: inferProvider(model), sessionId: "native-personal-v1" },
+        new Date(time).toISOString(),
+        {
+          inputTokens,
+          outputTokens,
+          cacheReadTokens: readCount,
+          cacheWriteTokens: writeCount,
+          cacheWrite5mTokens: writeCount,
+          cacheWrite1hTokens: 0,
+          reasoningTokens: Math.min(reasoningTokens, outputTokens),
+          totalTokens: inputTokens + outputTokens
+        }
+      );
+    };
+    try {
+      const result = await read({ homeDir, now, emit });
+      files += result.files;
+      for (const name of result.failedSources) failed.add(sources.includes(name) ? name : sources[0]);
+    } catch {
+      for (const source of sources) failed.add(source);
+    }
+  }
+  const events = /* @__PURE__ */ new Map();
+  for (const [id, event2] of previous) if (personalTools.has(event2.source)) events.set(id, event2);
+  for (const event2 of finalizeDailyEvents(buckets)) {
+    const id = sessionStateKey(event2);
+    events.set(id, mergeUsageSnapshots(events.get(id), event2));
+  }
+  return { events: [...events.values()], files, failedSources: [...failed].sort() };
+}
+async function scanUsage({ ignoreState = false, personal = false, binding = "" } = {}) {
   const previousState = ignoreState ? { files: {} } : await readJson(STATE_PATH, { files: {} });
-  const mustRebuild = ignoreState || previousState.stateVersion !== STATE_VERSION || previousState.pricingVersion !== PRICING_VERSION;
+  const mustRebuild = ignoreState || binding && previousState.binding !== binding || previousState.stateVersion !== STATE_VERSION || previousState.pricingVersion !== PRICING_VERSION;
   const nextFiles = {};
   const previousSessions = !mustRebuild && previousState.sessions && typeof previousState.sessions === "object" ? previousState.sessions : {};
   const sessions = new Map(
     Object.entries(previousSessions).filter(
-      ([key, event]) => /^[a-f0-9]{64}$/.test(key) && event && typeof event === "object" && typeof event.eventId === "string"
+      ([key, event2]) => /^[a-f0-9]{64}$/.test(key) && event2 && typeof event2 === "object" && typeof event2.eventId === "string"
     )
   );
   const changedSessionKeys = /* @__PURE__ */ new Set();
@@ -5767,9 +6869,9 @@ async function scanUsage({ ignoreState = false } = {}) {
   let parsedFiles = 0;
   const hermesLogFiles = await listHermesLogFiles();
   const hermesDatabaseFiles = [
-    path3.join(HOME_DIR, ".hermes", "state.db"),
+    path4.join(HOME_DIR, ".hermes", "state.db"),
     ...await listFilesMatching(
-      path3.join(HOME_DIR, ".hermes", "profiles"),
+      path4.join(HOME_DIR, ".hermes", "profiles"),
       (name) => name === "state.db"
     )
   ].filter(
@@ -5779,31 +6881,31 @@ async function scanUsage({ ignoreState = false } = {}) {
     {
       id: "codex",
       kind: "codex",
-      root: path3.join(HOME_DIR, ".codex", "sessions"),
+      root: path4.join(HOME_DIR, ".codex", "sessions"),
       matches: (name) => CODEX_LOG_SUFFIX.test(name)
     },
     {
       id: "codex-archived",
       kind: "codex",
-      root: path3.join(HOME_DIR, ".codex", "archived_sessions"),
+      root: path4.join(HOME_DIR, ".codex", "archived_sessions"),
       matches: (name) => CODEX_LOG_SUFFIX.test(name)
     },
     {
       id: "claude",
       kind: "claude",
-      root: path3.join(HOME_DIR, ".claude", "projects"),
+      root: path4.join(HOME_DIR, ".claude", "projects"),
       matches: (name) => name.endsWith(".jsonl")
     },
     {
       id: "hermes-log",
       kind: "hermes-log",
-      root: path3.join(HOME_DIR, ".hermes"),
+      root: path4.join(HOME_DIR, ".hermes"),
       files: hermesLogFiles
     },
     {
       id: "hermes-db",
       kind: "hermes-db",
-      root: path3.join(HOME_DIR, ".hermes"),
+      root: path4.join(HOME_DIR, ".hermes"),
       files: hermesDatabaseFiles
     }
   ];
@@ -5834,7 +6936,7 @@ async function scanUsage({ ignoreState = false } = {}) {
   if (!codexSignatures.size && previousFileKeys.some((key) => /^codex(?:-archived)?:/.test(key))) {
     throw new Error("\u672C\u6B21\u672A\u627E\u5230\u4E0A\u6B21\u540C\u6B65\u7684 Codex \u65E5\u5FD7\uFF0C\u6682\u7F13\u5B8C\u6574\u6821\u6B63");
   }
-  if (!filesChanged) {
+  if (!filesChanged && !personal) {
     return {
       events: [],
       needsReconcile: false,
@@ -5845,12 +6947,20 @@ async function scanUsage({ ignoreState = false } = {}) {
       codexCompressedFiles
     };
   }
-  const dailyEvents = await buildDailyUsageEvents({
+  const dailyEvents = filesChanged ? await buildDailyUsageEvents({
     codexFiles: [...codexSignatures.keys()],
     claudeFiles: sources.filter((source) => source.kind === "claude").flatMap((source) => source.files),
     hermesLogFiles,
     hermesDatabaseFiles
-  });
+  }) : [...sessions.values()].filter((event2) => !personalTools.has(event2.source));
+  let coverage;
+  if (personal) {
+    const extra = await personalDailyUsage(HOME_DIR, sessions);
+    dailyEvents.push(...extra.events);
+    const tokens = {};
+    for (const event2 of dailyEvents) tokens[event2.source] = (tokens[event2.source] || 0) + event2.totalTokens;
+    coverage = { files: extra.files, failedSources: extra.failedSources, tokens };
+  }
   for (const [filePath, signature] of codexSignatures) {
     const current = await fileSignature(filePath);
     if (current !== signature && (filePath.endsWith(CODEX_COMPRESSED_SUFFIX) || Number(current.split(":")[0]) <= Number(signature.split(":")[0]))) {
@@ -5859,17 +6969,18 @@ async function scanUsage({ ignoreState = false } = {}) {
   }
   parsedFiles = logFiles;
   const nextSessions = /* @__PURE__ */ new Map();
-  for (const event of dailyEvents) {
-    const key = sessionStateKey(event);
-    nextSessions.set(key, event);
-    if (mustRebuild || usageSnapshotChanged(sessions.get(key), event)) {
+  for (const event2 of dailyEvents) {
+    const key = sessionStateKey(event2);
+    nextSessions.set(key, event2);
+    if (mustRebuild || usageSnapshotChanged(sessions.get(key), event2)) {
       changedSessionKeys.add(key);
     }
   }
   return {
     events: dailyEvents,
+    coverage,
     changedEvents: changedSessionKeys.size,
-    needsReconcile: true,
+    needsReconcile: filesChanged || changedSessionKeys.size > 0,
     nextFiles,
     sessions: Object.fromEntries(nextSessions),
     logFiles,
@@ -5982,7 +7093,8 @@ async function pair(args) {
     deviceId,
     deviceToken: data.deviceToken,
     pairedAt: (/* @__PURE__ */ new Date()).toISOString(),
-    ...resolveAntigravityOptions(requested, prior)
+    ...resolveAntigravityOptions(requested, prior),
+    ...args.includes("--personal") || prior?.personalSources ? { personalSources: true } : {}
   });
   console.log(`\u914D\u5BF9\u6210\u529F\uFF1A${hostname()} (${platform()}-${arch()})`);
 }
@@ -6088,10 +7200,10 @@ async function reconcileEvents(config, events) {
   );
   return data;
 }
-function antigravityUploadEvent(event) {
-  const price = estimateApiCost(event);
+function antigravityUploadEvent(event2) {
+  const price = estimateApiCost(event2);
   return {
-    ...event,
+    ...event2,
     pricingTier: price?.longContext ? "long_context" : "standard",
     estimatedCostMicros: price?.estimatedCostMicros || 0,
     currency: "USD",
@@ -6106,11 +7218,11 @@ function antigravityCoverageStart(now, configuredSince) {
   return new Date(Number.isFinite(earlier) ? Math.max(retainedSince, earlier) : retainedSince).toISOString();
 }
 function antigravityStatus(state, now, scan, accepted = 0, coverageSince) {
-  const counts = Object.fromEntries(ANTIGRAVITY_STATUS_COUNTS.filter((key) => Number.isSafeInteger(scan?.[key]) && scan[key] >= 0).map((key) => [key, scan[key]]));
+  const counts2 = Object.fromEntries(ANTIGRAVITY_STATUS_COUNTS.filter((key) => Number.isSafeInteger(scan?.[key]) && scan[key] >= 0).map((key) => [key, scan[key]]));
   return {
     state,
     observedAt: now.toISOString(),
-    ...counts,
+    ...counts2,
     accepted,
     ...coverageSince ? { coverageSince } : {}
   };
@@ -6118,14 +7230,14 @@ function antigravityStatus(state, now, scan, accepted = 0, coverageSince) {
 function addTodayAntigravityUsage(status2, now, records) {
   const todayDate = dateInShanghai(now.toISOString());
   const today = records.filter(({ startedAt }) => dateInShanghai(startedAt) === todayDate);
-  const todayTokens = today.reduce((total, event) => total + event.totalTokens, 0);
+  const todayTokens = today.reduce((total, event2) => total + event2.totalTokens, 0);
   if (Number.isSafeInteger(todayTokens)) {
     Object.assign(status2, { todayDate, todayTokens, todayResponses: today.length });
   }
 }
 function printAntigravityStatus(status2, { warn = false } = {}) {
-  const counts = ANTIGRAVITY_STATUS_COUNTS.filter((key) => Object.hasOwn(status2, key)).map((key) => `${key}=${status2[key]}`);
-  console.log(`Antigravity status: ${[status2.state, ...counts, `accepted=${status2.accepted}`].join(" ")}`);
+  const counts2 = ANTIGRAVITY_STATUS_COUNTS.filter((key) => Object.hasOwn(status2, key)).map((key) => `${key}=${status2[key]}`);
+  console.log(`Antigravity status: ${[status2.state, ...counts2, `accepted=${status2.accepted}`].join(" ")}`);
   if (warn && Object.hasOwn(ANTIGRAVITY_INCOMPLETE_MESSAGES, status2.state)) {
     console.warn(ANTIGRAVITY_INCOMPLETE_MESSAGES[status2.state]);
   }
@@ -6176,7 +7288,7 @@ async function syncAntigravity(config) {
     scannedAt: null,
     quotaInScope: false
   });
-  const guardPath = path3.join(DATA_DIR, "antigravity-account-guard.json");
+  const guardPath = path4.join(DATA_DIR, "antigravity-account-guard.json");
   const hold = async (bindingId, reason) => {
     await replacePrivateJson(guardPath, { deviceId: config.deviceId, paused: true });
     return blocked({ bindingId, state: "mismatch", ...reason ? { reason } : {} });
@@ -6229,7 +7341,7 @@ async function syncAntigravity(config) {
   } : null;
   let guard;
   try {
-    guard = JSON.parse(await readFile2(guardPath, "utf8"));
+    guard = JSON.parse(await readFile3(guardPath, "utf8"));
     if (typeof guard?.deviceId !== "string" || !guard.paused && !Number.isFinite(Date.parse(guard.since))) return blocked();
   } catch (error) {
     if (error.code !== "ENOENT") return blocked();
@@ -6267,28 +7379,28 @@ async function syncAntigravity(config) {
       const changes = [];
       const repairs = [];
       for (const record of scopedRecords) {
-        const event = antigravityUploadEvent(record);
-        const digest2 = createHash3("sha256").update(JSON.stringify(event)).digest("hex");
-        observed[event.eventId] = digest2;
-        if (settings.ledgerVersion === 1 && event.startedAt >= auditSince) {
-          if (audit.conflicts.has(event.eventId)) continue;
-          if (!audit.missing.has(event.eventId)) {
-            confirmed[event.eventId] = digest2;
+        const event2 = antigravityUploadEvent(record);
+        const digest2 = createHash3("sha256").update(JSON.stringify(event2)).digest("hex");
+        observed[event2.eventId] = digest2;
+        if (settings.ledgerVersion === 1 && event2.startedAt >= auditSince) {
+          if (audit.conflicts.has(event2.eventId)) continue;
+          if (!audit.missing.has(event2.eventId)) {
+            confirmed[event2.eventId] = digest2;
             continue;
           }
-          if (before[event.eventId]) repairs.push(record);
-        } else if (before[event.eventId] === digest2) continue;
-        changes.push(event);
+          if (before[event2.eventId]) repairs.push(record);
+        } else if (before[event2.eventId] === digest2) continue;
+        changes.push(event2);
       }
       for (let index = 0; index < changes.length; index += ANTIGRAVITY_UPLOAD_BATCH_SIZE) {
         const events = changes.slice(index, index + ANTIGRAVITY_UPLOAD_BATCH_SIZE);
         const data = await antigravityRequest(config, { events, ...context });
-        const totalTokens = events.reduce((sum, event) => sum + event.totalTokens, 0);
+        const totalTokens = events.reduce((sum, event2) => sum + event2.totalTokens, 0);
         if (data?.accepted !== events.length || Object.hasOwn(data, "uniqueResponses") && data.uniqueResponses !== events.length || Object.hasOwn(data, "totalTokens") && data.totalTokens !== totalTokens) {
           throw new Error("Antigravity batch receipt does not match the submitted calls.");
         }
         accepted += data.accepted;
-        for (const event of events) confirmed[event.eventId] = observed[event.eventId];
+        for (const event2 of events) confirmed[event2.eventId] = observed[event2.eventId];
       }
       if (settings.ledgerVersion === 1) {
         const written = recent.filter((record) => audit.missing.has(record.eventId));
@@ -6346,40 +7458,52 @@ async function runPairedUsage(args) {
   const startedAt = (/* @__PURE__ */ new Date()).toISOString();
   let heartbeatAt = null;
   let heartbeatError = null;
-  const antigravity = await syncAntigravity(config);
-  const { status: agyStatus, scannedAt: antigravityScannedAt, quotaInScope } = antigravity;
-  printAntigravityStatus(agyStatus, { warn: true });
-  let antigravityQuota = quotaInScope ? await readAntigravityQuota(HOME_DIR, config.antigravityT3Profile, config.antigravityAccountHash).catch(() => null) : null;
-  if (antigravityQuota && antigravity.confirmQuota && await antigravity.confirmQuota() !== "matched") {
-    antigravityQuota = null;
-  }
-  if (pinned && quotaInScope) {
-    await verifyCombinedLogin(HOME_DIR, config.antigravityT3Profile, config.antigravityAccountHash);
-    if (!antigravityQuota) throw new Error("Verified Google quota unavailable. Heartbeat blocked.");
-  }
+  let agyStatus = { state: "error" }, antigravityScannedAt, antigravityQuota;
   try {
-    const heartbeat = await sendHeartbeat(config, { antigravityStatus: agyStatus, antigravityScannedAt, antigravityQuota });
-    heartbeatAt = heartbeat?.lastSeenAt || (/* @__PURE__ */ new Date()).toISOString();
+    const antigravity = await syncAntigravity(config);
+    const { quotaInScope } = antigravity;
+    agyStatus = antigravity.status;
+    antigravityScannedAt = antigravity.scannedAt;
+    printAntigravityStatus(agyStatus, { warn: true });
+    antigravityQuota = quotaInScope ? await readAntigravityQuota(HOME_DIR, config.antigravityT3Profile, config.antigravityAccountHash).catch(() => null) : null;
+    if (antigravityQuota && antigravity.confirmQuota && await antigravity.confirmQuota() !== "matched") {
+      antigravityQuota = null;
+    }
+    if (pinned && quotaInScope) {
+      await verifyCombinedLogin(HOME_DIR, config.antigravityT3Profile, config.antigravityAccountHash);
+      if (!antigravityQuota) throw new Error("Verified Google quota unavailable. Heartbeat blocked.");
+    }
+    try {
+      const heartbeat = await sendHeartbeat(config, { antigravityStatus: agyStatus, antigravityScannedAt, antigravityQuota });
+      heartbeatAt = heartbeat?.lastSeenAt || (/* @__PURE__ */ new Date()).toISOString();
+    } catch (error) {
+      heartbeatError = String(error && error.message ? error.message : error).slice(
+        0,
+        240
+      );
+      console.warn(`\u8BBE\u5907\u5FC3\u8DF3\u6682\u65F6\u5931\u8D25\uFF0C\u7EE7\u7EED\u68C0\u67E5\u7528\u91CF\uFF1A${heartbeatError}`);
+    }
   } catch (error) {
-    heartbeatError = String(error && error.message ? error.message : error).slice(
-      0,
-      240
-    );
-    console.warn(`\u8BBE\u5907\u5FC3\u8DF3\u6682\u65F6\u5931\u8D25\uFF0C\u7EE7\u7EED\u68C0\u67E5\u7528\u91CF\uFF1A${heartbeatError}`);
+    if (!config.personalSources) throw error;
+    heartbeatError = "\u5BB6\u5EAD\u8D26\u53F7\u6216\u989D\u5EA6\u6821\u9A8C\u5931\u8D25\uFF0C\u672A\u66F4\u65B0\u5BB6\u5EAD\u5FC3\u8DF3";
+    console.warn(heartbeatError);
   }
   let scan = null;
   let usageError = null;
   let accepted = 0;
   let deleted = 0;
-  if (!config.antigravityOnly) {
+  if (!config.antigravityOnly || config.personalSources === true) {
     try {
-      scan = await scanUsage();
+      const binding = createHash3("sha256").update(config.deviceToken).digest("hex");
+      scan = await scanUsage({ personal: config.personalSources === true, binding });
+      if (scan.coverage?.failedSources.length) console.warn("\u90E8\u5206\u4E2A\u4EBA\u6765\u6E90\u5F85\u8BFB\u53D6\uFF1A" + scan.coverage.failedSources.join("\u3001"));
       if (scan.needsReconcile) {
         const result = await reconcileEvents(config, scan.events);
         accepted = numberValue(result.accepted);
         deleted = numberValue(result.deleted);
       }
       await replacePrivateJson(STATE_PATH, {
+        binding,
         files: scan.nextFiles,
         sessions: scan.sessions,
         stateVersion: STATE_VERSION,
@@ -6393,7 +7517,7 @@ async function runPairedUsage(args) {
     }
   }
   const agyComplete = agyStatus.state === "disabled" || agyStatus.state === "complete";
-  const ok = agyComplete && Boolean(heartbeatAt) && !usageError;
+  const ok = agyComplete && Boolean(heartbeatAt) && !usageError && !scan?.coverage?.failedSources.length;
   await replacePrivateJson(STATUS_PATH, {
     ok,
     startedAt,
@@ -6402,7 +7526,8 @@ async function runPairedUsage(args) {
     heartbeatOk: Boolean(heartbeatAt),
     heartbeatError,
     usageError,
-    scannedChanges: scan?.events.length ?? 0,
+    personal: scan?.coverage,
+    scannedChanges: scan?.needsReconcile ? scan.events.length : 0,
     accepted,
     deleted,
     antigravity: { ...agyStatus, scannedAt: antigravityScannedAt },
@@ -6411,28 +7536,29 @@ async function runPairedUsage(args) {
   if (usageError) process.exitCode = 1;
   else if ((pinned || args.includes("--verify-install")) && !ok) process.exitCode = 2;
 }
-async function previewRegularUsage() {
-  const scan = await scanUsage({ ignoreState: true });
+async function previewRegularUsage(personal = false) {
+  const scan = await scanUsage({ ignoreState: true, personal });
+  if (scan.coverage?.failedSources.length) console.warn("\u90E8\u5206\u4E2A\u4EBA\u6765\u6E90\u5F85\u8BFB\u53D6\uFF1A" + scan.coverage.failedSources.join("\u3001"));
   const totals = /* @__PURE__ */ new Map();
   let totalTokens = 0;
   let cachedInputTokens = 0;
   let uncachedAndOutputTokens = 0;
   let estimatedCostMicros = 0;
   let unpricedRecords = 0;
-  for (const event of scan.events) {
-    totalTokens += event.totalTokens;
-    cachedInputTokens += event.cacheReadTokens;
+  for (const event2 of scan.events) {
+    totalTokens += event2.totalTokens;
+    cachedInputTokens += event2.cacheReadTokens;
     uncachedAndOutputTokens += Math.max(
       0,
-      event.inputTokens - event.cacheReadTokens - event.cacheWriteTokens + event.outputTokens
+      event2.inputTokens - event2.cacheReadTokens - event2.cacheWriteTokens + event2.outputTokens
     );
-    estimatedCostMicros += event.estimatedCostMicros;
-    if (event.pricingVersion === "not_calculated") {
+    estimatedCostMicros += event2.estimatedCostMicros;
+    if (event2.pricingVersion === "not_calculated") {
       unpricedRecords += 1;
     }
     totals.set(
-      event.source,
-      (totals.get(event.source) || 0) + event.totalTokens
+      event2.source,
+      (totals.get(event2.source) || 0) + event2.totalTokens
     );
   }
   console.log(
@@ -6457,15 +7583,17 @@ async function previewRegularUsage() {
   }
 }
 function printAntigravityScope(config) {
+  console.log("\u4E2A\u4EBA\u591A\u5DE5\u5177\u91C7\u96C6\uFF1A" + (config?.personalSources ? "\u5DF2\u5F00\u542F" : "\u672A\u5F00\u542F"));
   const enabled = config?.antigravity === true;
   console.log(`Antigravity collection: ${enabled ? "enabled" : "disabled"}`);
-  if (config?.antigravityOnly) console.log("Other usage sources: disabled");
+  if (config?.antigravityOnly && !config.personalSources) console.log("Other usage sources: disabled");
   if (!enabled) return;
   const source = config.antigravityT3Profile ? "selected T3 instance" : config.antigravityScope === "default" ? "local desktop/CLI" : "local desktop/CLI or a single unambiguous T3 instance";
   console.log(`Antigravity source: ${source}`);
   console.log(`Antigravity upload window: last ${ANTIGRAVITY_RETENTION_DAYS} days` + (config.antigravitySince ? `, at or after ${config.antigravitySince}` : ""));
 }
 async function preview(args) {
+  if (args.includes("--personal")) return previewRegularUsage(true);
   const config = await readJson(CONFIG_PATH, {});
   const requested = await requestedAntigravityOptions(args);
   if (!config.antigravityOnly && !requested.only && !requested.t3Profile && !requested.scope) {
@@ -6483,7 +7611,7 @@ async function preview(args) {
       scope: options.antigravityScope
     });
     const events = local.events.filter(({ startedAt }) => startedAt >= coverageSince);
-    const tokens = events.reduce((sum, event) => sum + event.totalTokens, 0);
+    const tokens = events.reduce((sum, event2) => sum + event2.totalTokens, 0);
     console.log(`Antigravity preview since ${coverageSince}: ${events.length} calls, ${tokens.toLocaleString("en-US")} tokens`);
     printAntigravityStatus(antigravityStatus(local.state, now, local), { warn: true });
   }
@@ -6495,31 +7623,31 @@ async function localNodeExecutables() {
   const fixed = win ? [
     process.env.NVM_SYMLINK,
     process.env.FNM_MULTISHELL_PATH,
-    process.env.ProgramFiles && path3.join(process.env.ProgramFiles, "nodejs"),
-    process.env["ProgramFiles(x86)"] && path3.join(process.env["ProgramFiles(x86)"], "nodejs"),
-    process.env.LOCALAPPDATA && path3.join(process.env.LOCALAPPDATA, "Programs", "nodejs")
-  ] : ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/opt/local/bin", path3.join(HOME_DIR, ".local", "bin")];
+    process.env.ProgramFiles && path4.join(process.env.ProgramFiles, "nodejs"),
+    process.env["ProgramFiles(x86)"] && path4.join(process.env["ProgramFiles(x86)"], "nodejs"),
+    process.env.LOCALAPPDATA && path4.join(process.env.LOCALAPPDATA, "Programs", "nodejs")
+  ] : ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/opt/local/bin", path4.join(HOME_DIR, ".local", "bin")];
   const versionManagers = win ? [[process.env.NVM_HOME, []]] : [
-    [path3.join(process.env.NVM_DIR || path3.join(HOME_DIR, ".nvm"), "versions", "node"), ["bin"]],
-    [path3.join(HOME_DIR, ".volta", "tools", "image", "node"), ["bin"]]
+    [path4.join(process.env.NVM_DIR || path4.join(HOME_DIR, ".nvm"), "versions", "node"), ["bin"]],
+    [path4.join(HOME_DIR, ".volta", "tools", "image", "node"), ["bin"]]
   ];
   for (const [root, suffix] of versionManagers) {
     if (!root) continue;
-    const entries = await readdir2(root, { withFileTypes: true }).catch(() => []);
+    const entries = await readdir3(root, { withFileTypes: true }).catch(() => []);
     const installed = entries.filter((entry) => entry.isDirectory() && /^v?\d/.test(entry.name));
     installed.sort((a, b) => b.name.localeCompare(a.name, "en", { numeric: true }));
-    fixed.push(...installed.map((entry) => path3.join(root, entry.name, ...suffix)));
+    fixed.push(...installed.map((entry) => path4.join(root, entry.name, ...suffix)));
   }
   const candidates = [
     process.execPath,
-    ...(process.env.PATH || "").split(path3.delimiter).concat(fixed).filter((directory) => directory && path3.isAbsolute(directory)).map((directory) => path3.join(directory, nodeName))
+    ...(process.env.PATH || "").split(path4.delimiter).concat(fixed).filter((directory) => directory && path4.isAbsolute(directory)).map((directory) => path4.join(directory, nodeName))
   ];
   return [...new Set(candidates)].filter(existsSync);
 }
 function stableNodeExecutable(execPath = process.execPath, {
   platformName = process.platform,
   pathExists = existsSync,
-  resolveRealPath = realpathSync
+  resolveRealPath = realpathSync2
 } = {}) {
   if (platformName === "win32" || !execPath) return execPath;
   let realExec;
@@ -6534,8 +7662,8 @@ function stableNodeExecutable(execPath = process.execPath, {
   if (!match) return execPath;
   const [, prefix, formula] = match;
   const candidates = [
-    ...formula === "node" ? [path3.join(prefix, "bin", "node")] : [],
-    path3.join(prefix, "opt", formula, "bin", "node")
+    ...formula === "node" ? [path4.join(prefix, "bin", "node")] : [],
+    path4.join(prefix, "opt", formula, "bin", "node")
   ];
   for (const candidate of candidates) {
     try {
@@ -6549,7 +7677,7 @@ function stableNodeExecutable(execPath = process.execPath, {
 }
 async function resolveInstallerRuntime(args) {
   const config = await readJson(CONFIG_PATH, {});
-  if (!args.includes("--no-antigravity") && (config.antigravity === true || args.includes("--antigravity"))) {
+  if (args.includes("--personal") || config.personalSources || !args.includes("--no-antigravity") && (config.antigravity === true || args.includes("--antigravity"))) {
     for (const executable of await localNodeExecutables()) {
       const probe = spawnSync2(executable, [process.argv[1], "probe-native-sqlite"], {
         encoding: "utf8",
@@ -6557,7 +7685,7 @@ async function resolveInstallerRuntime(args) {
         windowsHide: true
       });
       const resolved = probe.stdout?.trim();
-      if (probe.status === 0 && resolved && path3.isAbsolute(resolved)) {
+      if (probe.status === 0 && resolved && path4.isAbsolute(resolved)) {
         console.log(resolved);
         return;
       }
@@ -6596,13 +7724,13 @@ function windowsTaskCommand(launcherPath) {
   return `wscript.exe //B //NoLogo //E:JScript "${launcherPath}"`;
 }
 async function installManagementCommand() {
-  const collectorPath = path3.resolve(process.argv[1]);
+  const collectorPath = path4.resolve(process.argv[1]);
   if (process.platform === "win32") {
-    const directory = path3.join(DATA_DIR, "app");
+    const directory = path4.join(DATA_DIR, "app");
     await mkdir(directory, { recursive: true });
-    const command2 = path3.join(directory, "token-usage.cmd");
-    const relative = path3.relative(directory, collectorPath);
-    const target = (path3.isAbsolute(relative) ? "" : "%~dp0") + windowsBatchValue(relative);
+    const command2 = path4.join(directory, "token-usage.cmd");
+    const relative = path4.relative(directory, collectorPath);
+    const target = (path4.isAbsolute(relative) ? "" : "%~dp0") + windowsBatchValue(relative);
     const shim = [
       "@echo off",
       "setlocal DisableDelayedExpansion",
@@ -6612,13 +7740,13 @@ async function installManagementCommand() {
       "exit /b %errorlevel%",
       ""
     ].join("\r\n");
-    await writeFile2(path3.join(directory, "node-path"), `${process.execPath}\r
+    await writeFile2(path4.join(directory, "node-path"), `${process.execPath}\r
 `, "utf8");
     await writeFile2(command2, shim, "utf8");
     return command2;
   }
-  const command = path3.join(HOME_DIR, ".local", "bin", "token-usage");
-  await mkdir(path3.dirname(command), { recursive: true });
+  const command = path4.join(HOME_DIR, ".local", "bin", "token-usage");
+  await mkdir(path4.dirname(command), { recursive: true });
   await writeFile2(command, `#!/bin/sh
 exec ${shellQuote(stableNodeExecutable())} ${shellQuote(collectorPath)} "$@"
 `, { mode: 493 });
@@ -6628,7 +7756,7 @@ exec ${shellQuote(stableNodeExecutable())} ${shellQuote(collectorPath)} "$@"
 function servicePaths() {
   if (process.platform === "darwin") {
     return {
-      definition: path3.join(
+      definition: path4.join(
         HOME_DIR,
         "Library",
         "LaunchAgents",
@@ -6638,21 +7766,21 @@ function servicePaths() {
     };
   }
   if (process.platform === "linux") {
-    const unitDir = path3.join(HOME_DIR, ".config", "systemd", "user");
+    const unitDir = path4.join(HOME_DIR, ".config", "systemd", "user");
     return {
-      definition: path3.join(unitDir, "token-usage.service"),
-      timer: path3.join(unitDir, "token-usage.timer"),
+      definition: path4.join(unitDir, "token-usage.service"),
+      timer: path4.join(unitDir, "token-usage.timer"),
       label: "token-usage.timer"
     };
   }
   return {
-    definition: path3.join(DATA_DIR, "run.cmd"),
-    launcher: path3.join(DATA_DIR, "run-hidden.js"),
+    definition: path4.join(DATA_DIR, "run.cmd"),
+    launcher: path4.join(DATA_DIR, "run-hidden.js"),
     label: "TokenUsageCollector"
   };
 }
 async function installService() {
-  const collectorPath = path3.resolve(process.argv[1]);
+  const collectorPath = path4.resolve(process.argv[1]);
   const nodePath = stableNodeExecutable();
   const paths = servicePaths();
   const config = await readJson(CONFIG_PATH, {});
@@ -6663,7 +7791,7 @@ async function installService() {
     ...process.env.TOKEN_USAGE_HOME ? { TOKEN_USAGE_HOME: HOME_DIR } : {},
     ...process.env.TOKEN_USAGE_DATA_DIR ? { TOKEN_USAGE_DATA_DIR: DATA_DIR } : {}
   });
-  await mkdir(path3.dirname(paths.definition), { recursive: true });
+  await mkdir(path4.dirname(paths.definition), { recursive: true });
   if (process.platform === "darwin") {
     const environment = serviceEnvironment.length ? `<key>EnvironmentVariables</key>
   <dict>${serviceEnvironment.map(([name, value]) => `<key>${name}</key><string>${xmlEscape(value)}</string>`).join("")}</dict>` : "";
@@ -6823,13 +7951,13 @@ async function status() {
   console.log(`\u6570\u636E\u76EE\u5F55\uFF1A${DATA_DIR}`);
 }
 async function doctor() {
-  const codexRoots = ["sessions", "archived_sessions"].map((name) => path3.join(HOME_DIR, ".codex", name));
-  const claudePath = path3.join(HOME_DIR, ".claude", "projects");
-  const hermesPath = path3.join(HOME_DIR, ".hermes", "logs");
+  const codexRoots = ["sessions", "archived_sessions"].map((name) => path4.join(HOME_DIR, ".codex", name));
+  const claudePath = path4.join(HOME_DIR, ".claude", "projects");
+  const hermesPath = path4.join(HOME_DIR, ".hermes", "logs");
   console.log(`Node.js\uFF1A${process.version}`);
   console.log(`\u7CFB\u7EDF\uFF1A${platform()}-${arch()}`);
   console.log(`Codex \u65E5\u5FD7\uFF1A${codexRoots.some(existsSync) ? "\u5DF2\u53D1\u73B0" : "\u672A\u53D1\u73B0"}`);
-  console.log(`Codex .jsonl.zst\uFF1A${typeof zlib.createZstdDecompress === "function" ? "\u652F\u6301" : "\u8BF7\u5347\u7EA7 Node.js"}`);
+  console.log(`Codex .jsonl.zst\uFF1A${typeof zlib3.createZstdDecompress === "function" ? "\u652F\u6301" : "\u8BF7\u5347\u7EA7 Node.js"}`);
   console.log(`Claude Code \u65E5\u5FD7\uFF1A${existsSync(claudePath) ? "\u5DF2\u53D1\u73B0" : "\u672A\u53D1\u73B0"}`);
   console.log(`Hermes \u65E5\u5FD7\uFF1A${existsSync(hermesPath) ? "\u5DF2\u53D1\u73B0" : "\u672A\u53D1\u73B0"}`);
   const config = await readJson(CONFIG_PATH, {});
@@ -6848,7 +7976,8 @@ function privacy() {
   console.log("\u8BCD\u5143\u7528\u91CF\u91C7\u96C6\u5668\u9690\u79C1\u8FB9\u754C");
   console.log("- \u9ED8\u8BA4\u81EA\u52A8\u68C0\u67E5\u5B98\u7F51\u7B7E\u540D\u66F4\u65B0\uFF0C\u4EC5\u4E0B\u8F7D\u66F4\u65B0\u6E05\u5355\u4E0E\u91C7\u96C6\u5668\uFF0C\u4E0D\u53D1\u9001\u914D\u5BF9\u6216\u7528\u91CF\u4FE1\u606F\u3002\u53EF\u7528 auto-update off \u5173\u95ED\u3002");
   console.log("- \u4E0A\u4F20\uFF1AToken \u6570\u91CF\u3001\u5DE5\u5177\u3001\u6A21\u578B\u3001\u65F6\u95F4\u3001\u968F\u673A\u8BBE\u5907\u6807\u8BC6\u548C\u540C\u6B65\u72B6\u6001");
-  console.log("- \u542F\u7528 Antigravity \u540E\uFF0C\u4E0A\u4F20\u6700\u8FD1 31 \u5929\u7684\u8C03\u7528\u7528\u91CF\u3001\u54C8\u5E0C\u8C03\u7528\u6807\u8BC6\u548C\u53EF\u7528\u7684\u989D\u5EA6\u7A97\u53E3");
+  console.log("- \u4EC5\u5728\u542F\u7528 personal \u540E\u8BFB\u53D6\u672C\u673A\u5404\u5DE5\u5177\u548C\u6240\u6709\u672C\u5730 Antigravity \u914D\u7F6E\u7684\u5386\u53F2\u7528\u91CF\uFF0C\u6309\u65E5\u6C47\u603B\u5230\u4E2A\u4EBA\u7EDF\u8BA1\u3002");
+  console.log("- \u542F\u7528\u5BB6\u5EAD Antigravity \u540E\uFF0C\u4E0A\u4F20\u6700\u8FD1 31 \u5929\u7684\u8C03\u7528\u7528\u91CF\u3001\u54C8\u5E0C\u8C03\u7528\u6807\u8BC6\u548C\u53EF\u7528\u7684\u989D\u5EA6\u7A97\u53E3");
   console.log("- \u672C\u4EBA\u540C\u610F\u81EA\u52A8\u5339\u914D\u540E\uFF0C\u8BBE\u5907\u4EC5\u5728\u672C\u673A\u6BD4\u5BF9\u5BB6\u5EAD\u540D\u5355\u3002\u4EC5\u5339\u914D\u65F6\u53D1\u9001\u672C\u6B21\u6838\u5BF9\u6458\u8981\uFF0C\u7EC4\u5185\u53EF\u89C1\u786E\u8BA4\u7684\u90AE\u7BB1\u3002");
   console.log("- \u4E0D\u4E0A\u4F20\uFF1A\u63D0\u793A\u8BCD\u3001\u56DE\u590D\u3001\u4EE3\u7801\u3001\u6587\u4EF6\u6B63\u6587\u3001\u9879\u76EE\u540D\u548C\u672C\u673A\u6587\u4EF6\u8DEF\u5F84");
   console.log("- \u4E0D\u4E0A\u4F20\uFF1AAPI Key\u3001Cookie\u3001\u5BC6\u7801\u3001OAuth Token \u548C\u8D26\u53F7\u989D\u5EA6\u51ED\u8BC1");
@@ -6858,11 +7987,13 @@ function help() {
   console.log(`\u8BCD\u5143\u7528\u91CF\u91C7\u96C6\u5668 ${VERSION}
 
 \u7528\u6CD5\uFF1A
-  token-usage pair --code ABCD-EFGH [--antigravity | --antigravity-only | --no-antigravity] [--antigravity-since <ISO\u65F6\u95F4>]
+  token-usage pair --code ABCD-EFGH [--personal] [--antigravity | --antigravity-only | --no-antigravity] [--antigravity-since <ISO\u65F6\u95F4>]
   token-usage pair --code ABCD-EFGH --antigravity-t3-profile <\u5B9E\u4F8B\u76EE\u5F55\u540D|default> [--antigravity-since <ISO\u65F6\u95F4>]
   token-usage repair-antigravity [--antigravity-t3-profile <\u5B9E\u4F8B\u76EE\u5F55\u540D|default>] [--antigravity-since <ISO\u65F6\u95F4>]
   token-usage antigravity-profiles
   token-usage run --once
+  token-usage personal status|on|off
+  token-usage preview --personal
   token-usage auto-update status|on|off
   token-usage preview [--antigravity | --antigravity-t3-profile <\u5B9E\u4F8B\u76EE\u5F55\u540D|default>]
   token-usage status
@@ -6876,6 +8007,19 @@ async function main() {
   const [command = "help", ...args] = process.argv.slice(2);
   if (command === "--version") {
     console.log(VERSION);
+  } else if (command === "personal") {
+    const [action = "status"] = args;
+    if (!["on", "off", "status"].includes(action)) throw new Error("personal status|on|off");
+    await withRunLock(async () => {
+      const config = await readJson(CONFIG_PATH, {});
+      if (!isPaired(config)) throw new Error("\u8BF7\u5148\u914D\u5BF9\u8BBE\u5907");
+      if (action !== "status" && Boolean(config.personalSources) !== (action === "on")) {
+        await replacePrivateJson(CONFIG_PATH + ".before-personal", config);
+        config.personalSources = action === "on";
+        await replacePrivateJson(CONFIG_PATH, config);
+      }
+      console.log("\u4E2A\u4EBA\u591A\u5DE5\u5177\u91C7\u96C6" + (config.personalSources ? "\u5DF2\u5F00\u542F" : "\u5DF2\u5173\u95ED") + "\uFF0C\u5BB6\u5EAD\u540C\u6B65\u8303\u56F4\u4E0D\u53D8");
+    }, { wait: true });
   } else if (command === "auto-update") {
     const [action = "status"] = args;
     if (!["on", "off", "status"].includes(action)) throw new Error("auto-update status|on|off");
@@ -6929,7 +8073,7 @@ async function main() {
     help();
   }
 }
-var invokedPath = process.argv[1] ? pathToFileURL(path3.resolve(process.argv[1])).href : "";
+var invokedPath = process.argv[1] ? pathToFileURL(path4.resolve(process.argv[1])).href : "";
 if (import.meta.url === invokedPath) {
   main().catch(async (error) => {
     const message = error instanceof Error ? error.message : String(error);
@@ -6951,6 +8095,7 @@ export {
   parseCodexFile,
   parseHermesLogFile,
   parseHermesLogLine,
+  personalDailyUsage,
   readProjectedJsonLines,
   stableNodeExecutable,
   windowsHiddenLauncherScript,

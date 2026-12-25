@@ -1,5 +1,6 @@
 param(
   [string]$PairCode,
+  [switch]$Personal,
   [switch]$RepairAntigravity,
   [switch]$Antigravity,
   [switch]$AntigravityOnly,
@@ -13,7 +14,7 @@ Write-Host 'LexMet: signed updates default to on. To disable, run token-usage.cm
 $AssetBase = "https://www.lexmet.com/collector"
 $DataDir = if ($env:TOKEN_USAGE_DATA_DIR) { $env:TOKEN_USAGE_DATA_DIR } else { Join-Path $env:LOCALAPPDATA "TokenUsage" }
 $InstallDir = Join-Path $DataDir "app"
-$CollectorSha256 = "6b5fdd52e1a0516c75d4eb3d9b29c33ff38ecd73f9280128d38b1eba3dc877a4"
+$CollectorSha256 = "563d7cfe7975e6452fb691af26d892315f7cad86adde097e107afdcd79998d6a"
 $AllowedAssetUrls = @(
   "$AssetBase/token-usage-collector.mjs",
   "$AssetBase/token-usage-collector.mjs.sha256"
@@ -120,7 +121,9 @@ try {
   }
 
   $RuntimeArgs = @("resolve-runtime")
-  if ($NoAntigravity) {
+  if ($Personal) {
+    $RuntimeArgs += "--personal"
+  } elseif ($NoAntigravity) {
     $RuntimeArgs += "--no-antigravity"
   } elseif ($RepairAntigravity -or $Antigravity -or $AntigravityOnly -or $AntigravityT3Profile) {
     $RuntimeArgs += "--antigravity"
@@ -134,6 +137,7 @@ try {
   $ActionArgs = @("repair-antigravity")
   if (-not $RepairAntigravity) {
     $ActionArgs = @("pair", "--code", $PairCode)
+    if ($Personal) { $ActionArgs += "--personal" }
   }
   if ($Antigravity) {
     $ActionArgs += "--antigravity"

@@ -2,6 +2,7 @@
 set -eu
 echo "LexMet: signed updates default to on. To disable: token-usage auto-update off"
 
+PERSONAL=""
 PAIR_CODE=""
 REPAIR=""
 ANTIGRAVITY=""
@@ -38,6 +39,7 @@ while [ "$#" -gt 0 ]; do
       REPAIR=1
       shift
       ;;
+    --personal) PERSONAL=1; shift ;;
     --antigravity)
       ANTIGRAVITY=1
       shift
@@ -148,7 +150,9 @@ if [ "$COLLECTOR_SHA256" != "$ACTUAL" ]; then
   exit 1
 fi
 
-if [ -n "$NO_ANTIGRAVITY" ]; then
+if [ -n "$PERSONAL" ]; then
+  NODE_BIN="$("$NODE_BIN" "$STAGED_COLLECTOR" resolve-runtime --personal)"
+elif [ -n "$NO_ANTIGRAVITY" ]; then
   NODE_BIN="$("$NODE_BIN" "$STAGED_COLLECTOR" resolve-runtime --no-antigravity)"
 elif [ -n "$REPAIR$ANTIGRAVITY$ANTIGRAVITY_ONLY$T3_PROFILE" ]; then
   NODE_BIN="$("$NODE_BIN" "$STAGED_COLLECTOR" resolve-runtime --antigravity)"
@@ -160,6 +164,7 @@ if [ -n "$REPAIR" ]; then
   set -- repair-antigravity
 else
   set -- pair --code "$PAIR_CODE"
+  if [ -n "$PERSONAL" ]; then set -- "$@" --personal; fi
 fi
 if [ -n "$ANTIGRAVITY" ]; then
   set -- "$@" --antigravity

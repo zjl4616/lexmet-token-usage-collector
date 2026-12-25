@@ -41,7 +41,7 @@ for (const fileName of FILES) {
 
 const manifest = JSON.parse(online.get("update.json").toString("utf8"));
 verifyRelease(manifest, online.get("token-usage-collector.mjs"));
-if (manifest.version !== "0.4.9") throw new Error("Unexpected signed version");
+if (manifest.version !== "0.5.0") throw new Error("Unexpected signed version");
 
 const bundled = await readFile("dist/token-usage-collector.mjs");
 const committedBundle = await readFile("release/token-usage-collector.mjs");

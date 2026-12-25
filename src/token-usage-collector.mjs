@@ -21,6 +21,9 @@ import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
 import zlib from "node:zlib";
 import { JSONParser, TokenType } from "@streamparser/json";
+import { readPersonalAntigravity } from "./antigravity.mjs";
+import { readNativeJson } from "./native-json.mjs";
+import { readNativeSqlite } from "./native-sqlite.mjs";
 import { checkForUpdate, setUpdateEnabled, updateEnabled } from "./auto-update.mjs";
 import pricingCatalog from "./generated-pricing-catalog.mjs";
 import {
@@ -38,7 +41,7 @@ import {
 } from "./antigravity.mjs";
 
 import { gzipSync } from "node:zlib";
-const VERSION = "0.4.9";
+const VERSION = "0.5.0";
 export const PRICING_VERSION = pricingCatalog.catalogVersion;
 const STATE_VERSION = 7;
 const PAIR_URL =
@@ -1880,12 +1883,65 @@ function usageSnapshotChanged(previous, next) {
   return JSON.stringify(previous || null) !== JSON.stringify(next || null);
 }
 
-async function scanUsage({ ignoreState = false } = {}) {
+const personalReaders = [
+  [readNativeJson, ["Gemini CLI", "WorkBuddy", "CodeBuddy", "OpenClaw", "pi", "Cola"]],
+  [readNativeSqlite, ["OpenCode", "DeepSeek Harness", "Devin"]],
+  [readPersonalAntigravity, ["Antigravity"]],
+];
+const personalTools = new Set(personalReaders.flatMap(([, names]) => names));
+
+// Keep only counters and model identifiers. Session IDs, paths and messages stay local.
+export async function personalDailyUsage(homeDir, previous = new Map(), now = Date.now()) {
+  const buckets = new Map();
+  const failed = new Set();
+  let files = 0;
+  for (const [read, sources] of personalReaders) {
+    const emit = (row) => {
+      if (!sources.includes(row.source)) throw new Error("Unknown local source");
+      const { source, startedAt, inputTokens, outputTokens, cacheReadTokens = 0,
+        cacheWriteTokens = 0, reasoningTokens = 0 } = row;
+      const time = Date.parse(startedAt);
+      if (!Number.isFinite(time) || time > now || time < Date.UTC(2020, 0) ||
+          ![inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens,
+            inputTokens + outputTokens].every(n => Number.isSafeInteger(n) && n >= 0)) {
+        failed.add(source);
+        return;
+      }
+      const model = typeof row.model === "string" && /^[a-z0-9_. :/()+-]{1,96}$/i.test(row.model) &&
+        !/(^|[ :])(\/|[a-z]:\/|\.{1,2}\/)|\/\/|\.(?:jsonl?|sqlite|pem)\b|\b(?:sk-|AIza|Bearer )/i.test(row.model)
+        ? row.model.trim() || "unknown" : "unknown";
+      const readCount = Math.min(cacheReadTokens, inputTokens);
+      const writeCount = Math.min(cacheWriteTokens, inputTokens - readCount);
+      addDailyUsage(buckets, { source, model, provider: inferProvider(model), sessionId: "native-personal-v1" },
+        new Date(time).toISOString(), { inputTokens, outputTokens,
+          cacheReadTokens: readCount, cacheWriteTokens: writeCount, cacheWrite5mTokens: writeCount,
+          cacheWrite1hTokens: 0, reasoningTokens: Math.min(reasoningTokens, outputTokens),
+          totalTokens: inputTokens + outputTokens });
+    };
+    try {
+      const result = await read({ homeDir, now, emit });
+      files += result.files;
+      for (const name of result.failedSources) failed.add(sources.includes(name) ? name : sources[0]);
+    } catch {
+      for (const source of sources) failed.add(source);
+    }
+  }
+  const events = new Map();
+  for (const [id, event] of previous) if (personalTools.has(event.source)) events.set(id, event);
+  for (const event of finalizeDailyEvents(buckets)) {
+    const id = sessionStateKey(event);
+    events.set(id, mergeUsageSnapshots(events.get(id), event));
+  }
+  return { events: [...events.values()], files, failedSources: [...failed].sort() };
+}
+
+async function scanUsage({ ignoreState = false, personal = false, binding = "" } = {}) {
   const previousState = ignoreState
     ? { files: {} }
     : await readJson(STATE_PATH, { files: {} });
   const mustRebuild =
     ignoreState ||
+    (binding && previousState.binding !== binding) ||
     previousState.stateVersion !== STATE_VERSION ||
     previousState.pricingVersion !== PRICING_VERSION;
   const nextFiles = {};
@@ -1978,7 +2034,7 @@ async function scanUsage({ ignoreState = false } = {}) {
     throw new Error("本次未找到上次同步的 Codex 日志，暂缓完整校正");
   }
 
-  if (!filesChanged) {
+  if (!filesChanged && !personal) {
     return {
       events: [],
       needsReconcile: false,
@@ -1990,14 +2046,22 @@ async function scanUsage({ ignoreState = false } = {}) {
     };
   }
 
-  const dailyEvents = await buildDailyUsageEvents({
+  const dailyEvents = filesChanged ? await buildDailyUsageEvents({
     codexFiles: [...codexSignatures.keys()],
     claudeFiles: sources
       .filter((source) => source.kind === "claude")
       .flatMap((source) => source.files),
     hermesLogFiles,
     hermesDatabaseFiles,
-  });
+  }) : [...sessions.values()].filter(event => !personalTools.has(event.source));
+  let coverage;
+  if (personal) {
+    const extra = await personalDailyUsage(HOME_DIR, sessions);
+    dailyEvents.push(...extra.events);
+    const tokens = {};
+    for (const event of dailyEvents) tokens[event.source] = (tokens[event.source] || 0) + event.totalTokens;
+    coverage = { files: extra.files, failedSources: extra.failedSources, tokens };
+  }
   // Codex can archive a live rollout during the scan. Retry before sending
   // any snapshot that could have missed the replacement.
   for (const [filePath, signature] of codexSignatures) {
@@ -2020,8 +2084,9 @@ async function scanUsage({ ignoreState = false } = {}) {
   }
   return {
     events: dailyEvents,
+    coverage,
     changedEvents: changedSessionKeys.size,
-    needsReconcile: true,
+    needsReconcile: filesChanged || changedSessionKeys.size > 0,
     nextFiles,
     sessions: Object.fromEntries(nextSessions),
     logFiles,
@@ -2154,6 +2219,7 @@ async function pair(args) {
     deviceToken: data.deviceToken,
     pairedAt: new Date().toISOString(),
     ...resolveAntigravityOptions(requested, prior),
+    ...(args.includes("--personal") || prior?.personalSources ? { personalSources: true } : {}),
   });
   console.log(`配对成功：${hostname()} (${platform()}-${arch()})`);
 }
@@ -2555,42 +2621,54 @@ async function runPairedUsage(args) {
   const startedAt = new Date().toISOString();
   let heartbeatAt = null;
   let heartbeatError = null;
-  const antigravity = await syncAntigravity(config);
-  const { status: agyStatus, scannedAt: antigravityScannedAt, quotaInScope } = antigravity;
-  printAntigravityStatus(agyStatus, { warn: true });
-  let antigravityQuota = quotaInScope
-    ? await readAntigravityQuota(HOME_DIR, config.antigravityT3Profile, config.antigravityAccountHash).catch(() => null)
-    : null;
-  if (antigravityQuota && antigravity.confirmQuota && await antigravity.confirmQuota() !== "matched") {
-    antigravityQuota = null;
-  }
-  if (pinned && quotaInScope) {
-    await verifyCombinedLogin(HOME_DIR, config.antigravityT3Profile, config.antigravityAccountHash);
-    if (!antigravityQuota) throw new Error("Verified Google quota unavailable. Heartbeat blocked.");
-  }
+  let agyStatus = { state: "error" }, antigravityScannedAt, antigravityQuota;
   try {
-    const heartbeat = await sendHeartbeat(config, { antigravityStatus: agyStatus, antigravityScannedAt, antigravityQuota });
-    heartbeatAt = heartbeat?.lastSeenAt || new Date().toISOString();
+    const antigravity = await syncAntigravity(config);
+    const { quotaInScope } = antigravity;
+    agyStatus = antigravity.status;
+    antigravityScannedAt = antigravity.scannedAt;
+    printAntigravityStatus(agyStatus, { warn: true });
+    antigravityQuota = quotaInScope
+      ? await readAntigravityQuota(HOME_DIR, config.antigravityT3Profile, config.antigravityAccountHash).catch(() => null)
+      : null;
+    if (antigravityQuota && antigravity.confirmQuota && await antigravity.confirmQuota() !== "matched") {
+      antigravityQuota = null;
+    }
+    if (pinned && quotaInScope) {
+      await verifyCombinedLogin(HOME_DIR, config.antigravityT3Profile, config.antigravityAccountHash);
+      if (!antigravityQuota) throw new Error("Verified Google quota unavailable. Heartbeat blocked.");
+    }
+    try {
+      const heartbeat = await sendHeartbeat(config, { antigravityStatus: agyStatus, antigravityScannedAt, antigravityQuota });
+      heartbeatAt = heartbeat?.lastSeenAt || new Date().toISOString();
+    } catch (error) {
+      heartbeatError = String(error && error.message ? error.message : error).slice(
+        0,
+        240,
+      );
+      console.warn(`设备心跳暂时失败，继续检查用量：${heartbeatError}`);
+    }
   } catch (error) {
-    heartbeatError = String(error && error.message ? error.message : error).slice(
-      0,
-      240,
-    );
-    console.warn(`设备心跳暂时失败，继续检查用量：${heartbeatError}`);
+    if (!config.personalSources) throw error;
+    heartbeatError = "家庭账号或额度校验失败，未更新家庭心跳";
+    console.warn(heartbeatError);
   }
   let scan = null;
   let usageError = null;
   let accepted = 0;
   let deleted = 0;
-  if (!config.antigravityOnly) {
+  if (!config.antigravityOnly || config.personalSources === true) {
     try {
-      scan = await scanUsage();
+      const binding = createHash("sha256").update(config.deviceToken).digest("hex");
+      scan = await scanUsage({ personal: config.personalSources === true, binding });
+      if (scan.coverage?.failedSources.length) console.warn("部分个人来源待读取：" + scan.coverage.failedSources.join("、"));
       if (scan.needsReconcile) {
         const result = await reconcileEvents(config, scan.events);
         accepted = numberValue(result.accepted);
         deleted = numberValue(result.deleted);
       }
       await replacePrivateJson(STATE_PATH, {
+        binding,
         files: scan.nextFiles,
         sessions: scan.sessions,
         stateVersion: STATE_VERSION,
@@ -2606,7 +2684,7 @@ async function runPairedUsage(args) {
     }
   }
   const agyComplete = agyStatus.state === "disabled" || agyStatus.state === "complete";
-  const ok = agyComplete && Boolean(heartbeatAt) && !usageError;
+  const ok = agyComplete && Boolean(heartbeatAt) && !usageError && !scan?.coverage?.failedSources.length;
   await replacePrivateJson(STATUS_PATH, {
     ok,
     startedAt,
@@ -2615,7 +2693,8 @@ async function runPairedUsage(args) {
     heartbeatOk: Boolean(heartbeatAt),
     heartbeatError,
     usageError,
-    scannedChanges: scan?.events.length ?? 0,
+    personal: scan?.coverage,
+    scannedChanges: scan?.needsReconcile ? scan.events.length : 0,
     accepted,
     deleted,
     antigravity: { ...agyStatus, scannedAt: antigravityScannedAt },
@@ -2625,8 +2704,9 @@ async function runPairedUsage(args) {
   else if ((pinned || args.includes("--verify-install")) && !ok) process.exitCode = 2;
 }
 
-async function previewRegularUsage() {
-  const scan = await scanUsage({ ignoreState: true });
+async function previewRegularUsage(personal = false) {
+  const scan = await scanUsage({ ignoreState: true, personal });
+  if (scan.coverage?.failedSources.length) console.warn("部分个人来源待读取：" + scan.coverage.failedSources.join("、"));
   const totals = new Map();
   let totalTokens = 0;
   let cachedInputTokens = 0;
@@ -2675,9 +2755,10 @@ async function previewRegularUsage() {
 }
 
 function printAntigravityScope(config) {
+  console.log("个人多工具采集：" + (config?.personalSources ? "已开启" : "未开启"));
   const enabled = config?.antigravity === true;
   console.log(`Antigravity collection: ${enabled ? "enabled" : "disabled"}`);
-  if (config?.antigravityOnly) console.log("Other usage sources: disabled");
+  if (config?.antigravityOnly && !config.personalSources) console.log("Other usage sources: disabled");
   if (!enabled) return;
   const source = config.antigravityT3Profile ? "selected T3 instance" :
     config.antigravityScope === "default" ? "local desktop/CLI" : "local desktop/CLI or a single unambiguous T3 instance";
@@ -2687,6 +2768,7 @@ function printAntigravityScope(config) {
 }
 
 async function preview(args) {
+  if (args.includes("--personal")) return previewRegularUsage(true);
   const config = await readJson(CONFIG_PATH, {});
   const requested = await requestedAntigravityOptions(args);
   if (!config.antigravityOnly && !requested.only && !requested.t3Profile && !requested.scope) {
@@ -2782,7 +2864,7 @@ export function stableNodeExecutable(
 
 async function resolveInstallerRuntime(args) {
   const config = await readJson(CONFIG_PATH, {});
-  if (!args.includes("--no-antigravity") && (config.antigravity === true || args.includes("--antigravity"))) {
+  if (args.includes("--personal") || config.personalSources || (!args.includes("--no-antigravity") && (config.antigravity === true || args.includes("--antigravity")))) {
     for (const executable of await localNodeExecutables()) {
       const probe = spawnSync(executable, [process.argv[1], "probe-native-sqlite"], {
         encoding: "utf8", timeout: 5000, windowsHide: true,
@@ -3097,7 +3179,8 @@ function privacy() {
   console.log("词元用量采集器隐私边界");
   console.log("- 默认自动检查官网签名更新，仅下载更新清单与采集器，不发送配对或用量信息。可用 auto-update off 关闭。");
   console.log("- 上传：Token 数量、工具、模型、时间、随机设备标识和同步状态");
-  console.log("- 启用 Antigravity 后，上传最近 31 天的调用用量、哈希调用标识和可用的额度窗口");
+  console.log("- 仅在启用 personal 后读取本机各工具和所有本地 Antigravity 配置的历史用量，按日汇总到个人统计。");
+  console.log("- 启用家庭 Antigravity 后，上传最近 31 天的调用用量、哈希调用标识和可用的额度窗口");
   console.log("- 本人同意自动匹配后，设备仅在本机比对家庭名单。仅匹配时发送本次核对摘要，组内可见确认的邮箱。");
   console.log("- 不上传：提示词、回复、代码、文件正文、项目名和本机文件路径");
   console.log("- 不上传：API Key、Cookie、密码、OAuth Token 和账号额度凭证");
@@ -3108,11 +3191,13 @@ function help() {
   console.log(`词元用量采集器 ${VERSION}
 
 用法：
-  token-usage pair --code ABCD-EFGH [--antigravity | --antigravity-only | --no-antigravity] [--antigravity-since <ISO时间>]
+  token-usage pair --code ABCD-EFGH [--personal] [--antigravity | --antigravity-only | --no-antigravity] [--antigravity-since <ISO时间>]
   token-usage pair --code ABCD-EFGH --antigravity-t3-profile <实例目录名|default> [--antigravity-since <ISO时间>]
   token-usage repair-antigravity [--antigravity-t3-profile <实例目录名|default>] [--antigravity-since <ISO时间>]
   token-usage antigravity-profiles
   token-usage run --once
+  token-usage personal status|on|off
+  token-usage preview --personal
   token-usage auto-update status|on|off
   token-usage preview [--antigravity | --antigravity-t3-profile <实例目录名|default>]
   token-usage status
@@ -3127,6 +3212,19 @@ async function main() {
   const [command = "help", ...args] = process.argv.slice(2);
   if (command === "--version") {
     console.log(VERSION);
+  } else if (command === "personal") {
+    const [action = "status"] = args;
+    if (!["on", "off", "status"].includes(action)) throw new Error("personal status|on|off");
+    await withRunLock(async () => {
+      const config = await readJson(CONFIG_PATH, {});
+      if (!isPaired(config)) throw new Error("请先配对设备");
+      if (action !== "status" && Boolean(config.personalSources) !== (action === "on")) {
+        await replacePrivateJson(CONFIG_PATH + ".before-personal", config);
+        config.personalSources = action === "on";
+        await replacePrivateJson(CONFIG_PATH, config);
+      }
+      console.log("个人多工具采集" + (config.personalSources ? "已开启" : "已关闭") + "，家庭同步范围不变");
+    }, { wait: true });
   } else if (command === "auto-update") {
     const [action = "status"] = args;
     if (!["on", "off", "status"].includes(action)) throw new Error("auto-update status|on|off");

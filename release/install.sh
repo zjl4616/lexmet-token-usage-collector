@@ -2,6 +2,7 @@
 set -eu
 echo "LexMet: signed updates default to on. To disable: token-usage auto-update off"
 
+PERSONAL=""
 PAIR_CODE=""
 REPAIR=""
 ANTIGRAVITY=""
@@ -11,7 +12,7 @@ T3_PROFILE=""
 ANTIGRAVITY_SINCE=""
 ASSET_BASE="https://www.lexmet.com/collector"
 INSTALL_DIR="${TOKEN_USAGE_DATA_DIR:-${HOME}/.token-usage}/app"
-COLLECTOR_SHA256="6b5fdd52e1a0516c75d4eb3d9b29c33ff38ecd73f9280128d38b1eba3dc877a4"
+COLLECTOR_SHA256="563d7cfe7975e6452fb691af26d892315f7cad86adde097e107afdcd79998d6a"
 
 sha256_file() {
   if command -v shasum >/dev/null 2>&1; then
@@ -38,6 +39,7 @@ while [ "$#" -gt 0 ]; do
       REPAIR=1
       shift
       ;;
+    --personal) PERSONAL=1; shift ;;
     --antigravity)
       ANTIGRAVITY=1
       shift
@@ -148,7 +150,9 @@ if [ "$COLLECTOR_SHA256" != "$ACTUAL" ]; then
   exit 1
 fi
 
-if [ -n "$NO_ANTIGRAVITY" ]; then
+if [ -n "$PERSONAL" ]; then
+  NODE_BIN="$("$NODE_BIN" "$STAGED_COLLECTOR" resolve-runtime --personal)"
+elif [ -n "$NO_ANTIGRAVITY" ]; then
   NODE_BIN="$("$NODE_BIN" "$STAGED_COLLECTOR" resolve-runtime --no-antigravity)"
 elif [ -n "$REPAIR$ANTIGRAVITY$ANTIGRAVITY_ONLY$T3_PROFILE" ]; then
   NODE_BIN="$("$NODE_BIN" "$STAGED_COLLECTOR" resolve-runtime --antigravity)"
@@ -160,6 +164,7 @@ if [ -n "$REPAIR" ]; then
   set -- repair-antigravity
 else
   set -- pair --code "$PAIR_CODE"
+  if [ -n "$PERSONAL" ]; then set -- "$@" --personal; fi
 fi
 if [ -n "$ANTIGRAVITY" ]; then
   set -- "$@" --antigravity

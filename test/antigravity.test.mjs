@@ -384,7 +384,7 @@ test("opt-in is paired locally and coverage is sent only after all upload acknow
   const disabled = await requestLog(home);
   assert.equal(disabled.some(({ url }) => url.endsWith("/antigravity/events")), false);
   const disabledHeartbeat = disabled.find(({ url }) => url.endsWith("/heartbeat")).body;
-  assert.equal(disabledHeartbeat.collectorVersion, "0.4.9");
+  assert.equal(disabledHeartbeat.collectorVersion, "0.5.0");
   assert.equal(disabledHeartbeat.antigravityStatus.state, "disabled");
   assert.equal(disabledHeartbeat.antigravityScannedAt, undefined);
 
@@ -742,4 +742,39 @@ test("family roster only confirms a local candidate, re-checks the binding and p
   assert.equal((await run()).replies.length, 0);
   await writeFile(second, JSON.stringify({ id_token_email: email }));
   assert.equal((await run()).check.state, "matched");
+});
+
+test("personal sources are opt-in, independent of family quota, idempotent and retained on rotation", async (t) => {
+  const home = await fixtureHome(t);
+  const dir = path.join(home, ".gemini", "tmp", "private-project", "chats");
+  const file = path.join(dir, "session.json");
+  const row = { id: "private-message", type: "gemini", timestamp: "2026-04-20T16:05:00.000Z",
+    model: "gemini-2.5-pro", content: "private-prompt", tokens: { input: 100, output: 15, cached: 25, total: 115 } };
+  await mkdir(dir, { recursive: true });
+  await writeFile(file, JSON.stringify({ messages: [row] }));
+  fixtureCommand(home, "pair", "--code", "TEST-CODE", "--no-antigravity");
+  fixtureCommand(home, "run", "--verify-install");
+  assert.doesNotMatch(JSON.stringify(await requestLog(home)), /Gemini CLI/);
+  fixtureCommand(home, "personal", "on");
+  fixtureCommand(home, "run", "--verify-install");
+  const requests = await requestLog(home, true);
+  const entries = requests.find(r => r.url.endsWith("usage-events/reconcile")).body.events;
+  assert.deepEqual(entries.map(e => [e.source, e.totalTokens, e.cacheReadTokens]), [["Gemini CLI", 115, 25]]);
+  assert.doesNotMatch(JSON.stringify(requests), /private-|antigravity\/events|requestAccountCheck/);
+  assert.equal(requests.find(r => r.url.endsWith("heartbeat")).body.antigravityStatus.state, "disabled");
+  fixtureCommand(home, "run", "--verify-install");
+  assert.ok(!(await requestLog(home)).some(r => r.url.endsWith("usage-events/reconcile")));
+  await writeFile(file, JSON.stringify({ messages: [row, { ...row, id: "another" }] }));
+  fixtureCommand(home, "run", "--verify-install");
+  const updated = (await requestLog(home)).find(r => r.url.endsWith("usage-events/reconcile")).body;
+  assert.equal(updated.events.length, 1);
+  assert.equal(updated.events[0].totalTokens, 230);
+  assert.equal(updated.events[0].eventId, entries[0].eventId);
+  assert.equal(updated.manifest.retainHistory, true);
+  await rm(file);
+  fixtureCommand(home, "run", "--verify-install");
+  assert.ok(!(await requestLog(home)).some(r => r.url.endsWith("usage-events/reconcile")));
+  fixtureCommand(home, "personal", "off");
+  fixtureCommand(home, "pair", "--code", "NEW-CODE", "--personal");
+  assert.equal((await fixtureConfig(home)).personalSources, true);
 });
