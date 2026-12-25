@@ -1628,22 +1628,30 @@ function groupCalls(calls, personal = false) {
   }
   return groups;
 }
-function deduplicateCalls(calls, now) {
-  const recentFrom = now.getTime() - ANTIGRAVITY_RETENTION_DAYS * 864e5;
+function usageStartTime(since, endTime) {
+  if (since === void 0) return endTime - ANTIGRAVITY_RETENTION_DAYS * 864e5;
+  const match = typeof since === "string" && /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.exec(since);
+  const time = match ? Date.parse(since) : NaN;
+  if (!Number.isFinite(time) || (/* @__PURE__ */ new Date(match[1] + "Z")).toISOString().slice(0, 19) !== match[1]) {
+    throw new RangeError("Antigravity since must be a valid ISO timestamp with a time zone");
+  }
+  return time;
+}
+function deduplicateCalls(calls, startTime, endTime) {
   const events = [];
   let unattributedCalls = 0;
   let excludedCalls = 0;
   for (const group of groupCalls(calls)) {
     const startedAt = group.time.startedAt;
     const time = Date.parse(startedAt);
-    if (Number.isFinite(time) && time < recentFrom) continue;
+    if (Number.isFinite(time) && time < startTime) continue;
     const { model, provider } = group.model;
     if (provider === "Anthropic" || provider === "OpenAI") {
       excludedCalls += 1;
       continue;
     }
     const responseId = group.ids.get("response");
-    if (!startedAt || !model?.startsWith("gemini-") || provider !== "Google" || !responseId || time > now.getTime()) {
+    if (!startedAt || !model?.startsWith("gemini-") || provider !== "Google" || !responseId || time > endTime) {
       unattributedCalls += 1;
       continue;
     }
@@ -2154,7 +2162,10 @@ function decodeUsageRow(row, personal = false) {
   const blob = typeof row.blob === "string" ? Buffer.from(row.blob, "hex") : Buffer.from(row.blob.buffer, row.blob.byteOffset, row.blob.byteLength);
   return row.kind === 0 ? parseGeneration(row.idx, blob, personal) : parseStep(row.idx, blob, personal);
 }
-async function readAntigravityUsage({ homeDir, now, sqliteOnly = false, t3Profile, scope: requestedScope }) {
+async function readAntigravityUsage({ homeDir, now, since, sqliteOnly = false, t3Profile, scope: requestedScope }) {
+  const endTime = (now || /* @__PURE__ */ new Date()).getTime();
+  if (!Number.isFinite(endTime)) throw new RangeError("Invalid Antigravity scan time");
+  const startTime = usageStartTime(since, endTime);
   const discovery = await discoverDatabases(homeDir, t3Profile, requestedScope);
   const { files, roots, errors, unsupported, scope, t3Candidates, profileRequired } = discovery;
   const runtime = await sqliteRuntime({ sqliteOnly });
@@ -2192,7 +2203,7 @@ async function readAntigravityUsage({ homeDir, now, sqliteOnly = false, t3Profil
       for (const call of callsFromRows(generations, steps, conversation)) calls.push(call);
     }
   }
-  const { events, unattributedCalls, excludedCalls } = deduplicateCalls(calls, now || /* @__PURE__ */ new Date());
+  const { events, unattributedCalls, excludedCalls } = deduplicateCalls(calls, startTime, endTime);
   const coverage = {
     ...discovery.sourceFiles ? { sourceFiles: discovery.sourceFiles } : {},
     roots,
@@ -5297,7 +5308,7 @@ var generated_pricing_catalog_default = {
 
 // src/token-usage-collector.mjs
 import { gzipSync } from "node:zlib";
-var VERSION = "0.5.1";
+var VERSION = "0.5.2";
 var PRICING_VERSION = generated_pricing_catalog_default.catalogVersion;
 var STATE_VERSION = 7;
 var PAIR_URL = "https://api.lexmet.com/api/token/v1/devices/pair";
@@ -7286,10 +7297,10 @@ function antigravityUploadEvent(event2) {
     collectorVersion: VERSION
   };
 }
-function antigravityCoverageStart(now, configuredSince) {
+function antigravityCoverageStart(now, configuredSince, memberSince) {
   const retainedSince = now.getTime() - ANTIGRAVITY_RETENTION_DAYS * 864e5;
-  const earlier = Date.parse(configuredSince);
-  return new Date(Number.isFinite(earlier) ? Math.max(retainedSince, earlier) : retainedSince).toISOString();
+  const floor = memberSince ? Date.parse(memberSince) : retainedSince;
+  return new Date(Math.max(floor, configuredSince ? Date.parse(configuredSince) : floor)).toISOString();
 }
 function antigravityStatus(state, now, scan, accepted = 0, coverageSince) {
   const counts2 = Object.fromEntries(ANTIGRAVITY_STATUS_COUNTS.filter((key) => Number.isSafeInteger(scan?.[key]) && scan[key] >= 0).map((key) => [key, scan[key]]));
@@ -7394,11 +7405,16 @@ async function syncAntigravity(config) {
   const unverified = () => blocked(binding ? { bindingId: binding.bindingId, state: "unavailable" } : null);
   if (binding?.requireMatch && first !== "matched") return unverified();
   if (combined && !await verify2().then(() => true, () => false)) return unverified();
-  let scan;
+  const useLedger = settings.ledgerVersion === 1;
+  const memberSince = useLedger ? settings.ledgerSince : void 0;
+  if (memberSince !== void 0 && (typeof memberSince !== "string" || !Number.isFinite(Date.parse(memberSince)) || Date.parse(memberSince) > now.getTime())) return blocked();
+  let scan, coverageSince;
   try {
+    coverageSince = antigravityCoverageStart(now, config.antigravitySince, memberSince);
     scan = await readAntigravityUsage({
       homeDir: HOME_DIR,
       now,
+      since: coverageSince,
       t3Profile: config.antigravityT3Profile,
       scope: config.antigravityScope
     });
@@ -7420,7 +7436,6 @@ async function syncAntigravity(config) {
   } catch (error) {
     if (error.code !== "ENOENT") return blocked();
   }
-  let coverageSince = antigravityCoverageStart(now, config.antigravitySince);
   if (guard && guard.deviceId === config.deviceId) {
     if (guard.paused) {
       if (binding && accountCheck.state !== "matched") return blocked(accountCheck);
@@ -7428,7 +7443,11 @@ async function syncAntigravity(config) {
       await replacePrivateJson(guardPath, { deviceId: config.deviceId, since: coverageSince });
     } else if (guard.since > coverageSince) coverageSince = guard.since;
   }
-  const context = { scope: scan.scope, ...accountCheck ? { accountCheck } : {} };
+  const context = {
+    scope: scan.scope,
+    ...accountCheck ? { accountCheck } : {},
+    ...memberSince ? { historySince: memberSince } : {}
+  };
   let ledger;
   let state = scan.state;
   const profileResolved = state !== "profile_required";
@@ -7442,52 +7461,50 @@ async function syncAntigravity(config) {
     const before = samePairing ? asObject(stored.events) || {} : {};
     const observed = {};
     const confirmed = { ...before };
-    const auditSince = [
-      coverageSince,
-      new Date(now.getTime() - 7 * 864e5).toISOString(),
-      settings.ledgerSince || ""
-    ].sort().at(-1);
-    const recent = settings.ledgerVersion === 1 ? scopedRecords.filter((e) => e.startedAt >= auditSince) : [];
+    let repaired = 0;
+    let conflicts = 0;
     try {
-      const audit = await verifyAntigravityLedger(config, recent);
-      const changes = [];
-      const repairs = [];
-      for (const record of scopedRecords) {
-        const event2 = antigravityUploadEvent(record);
-        const digest2 = createHash3("sha256").update(JSON.stringify(event2)).digest("hex");
-        observed[event2.eventId] = digest2;
-        if (settings.ledgerVersion === 1 && event2.startedAt >= auditSince) {
-          if (audit.conflicts.has(event2.eventId)) continue;
-          if (!audit.missing.has(event2.eventId)) {
-            confirmed[event2.eventId] = digest2;
-            continue;
-          }
-          if (before[event2.eventId]) repairs.push(record);
-        } else if (before[event2.eventId] === digest2) continue;
-        changes.push(event2);
-      }
-      for (let index = 0; index < changes.length; index += ANTIGRAVITY_UPLOAD_BATCH_SIZE) {
-        const events = changes.slice(index, index + ANTIGRAVITY_UPLOAD_BATCH_SIZE);
-        const data = await antigravityRequest(config, { events, ...context });
-        const totalTokens = events.reduce((sum, event2) => sum + event2.totalTokens, 0);
-        if (data?.accepted !== events.length || Object.hasOwn(data, "uniqueResponses") && data.uniqueResponses !== events.length || Object.hasOwn(data, "totalTokens") && data.totalTokens !== totalTokens) {
-          throw new Error("Antigravity batch receipt does not match the submitted calls.");
+      for (let offset = 0; offset < scopedRecords.length; offset += 500) {
+        const page = scopedRecords.slice(offset, offset + 500);
+        const audit = useLedger ? await verifyAntigravityLedger(config, page) : null;
+        const changes = [];
+        for (const record of page) {
+          const event2 = antigravityUploadEvent(record);
+          const digest2 = createHash3("sha256").update(JSON.stringify(event2)).digest("hex");
+          observed[event2.eventId] = digest2;
+          if (audit) {
+            if (audit.conflicts.has(event2.eventId)) continue;
+            if (!audit.missing.has(event2.eventId)) {
+              confirmed[event2.eventId] = digest2;
+              continue;
+            }
+          } else if (before[event2.eventId] === digest2) continue;
+          changes.push(event2);
         }
-        accepted += data.accepted;
-        for (const event2 of events) confirmed[event2.eventId] = observed[event2.eventId];
+        for (let index = 0; index < changes.length; index += ANTIGRAVITY_UPLOAD_BATCH_SIZE) {
+          const events = changes.slice(index, index + ANTIGRAVITY_UPLOAD_BATCH_SIZE);
+          const data = await antigravityRequest(config, { events, ...context });
+          const totalTokens = events.reduce((sum, event2) => sum + event2.totalTokens, 0);
+          if (data?.accepted !== events.length || Object.hasOwn(data, "uniqueResponses") && data.uniqueResponses !== events.length || Object.hasOwn(data, "totalTokens") && data.totalTokens !== totalTokens) {
+            throw new Error("Antigravity batch receipt does not match the submitted calls.");
+          }
+          accepted += data.accepted;
+          if (!audit) for (const event2 of events) confirmed[event2.eventId] = observed[event2.eventId];
+        }
+        if (audit) {
+          const after = await verifyAntigravityLedger(config, changes);
+          if (after.missing.size) throw new Error("Antigravity ledger readback incomplete.");
+          conflicts += audit.conflicts.size + after.conflicts.size;
+          for (const { eventId } of changes) {
+            if (after.conflicts.has(eventId)) continue;
+            if (before[eventId]) repaired++;
+            confirmed[eventId] = observed[eventId];
+          }
+        }
       }
-      if (settings.ledgerVersion === 1) {
-        const written = recent.filter((record) => audit.missing.has(record.eventId));
-        const after = await verifyAntigravityLedger(config, written);
-        if (after.missing.size) throw new Error("Antigravity ledger readback incomplete.");
-        const conflicts = audit.conflicts.size + after.conflicts.size;
+      if (useLedger) {
         if (conflicts) state = "partial";
-        ledger = {
-          since: auditSince,
-          checked: recent.length,
-          repaired: repairs.filter((record) => !after.conflicts.has(record.eventId)).length,
-          conflicts
-        };
+        ledger = { since: coverageSince, checked: scopedRecords.length, repaired, conflicts };
       }
     } catch {
       state = "upload_failed";
@@ -7670,7 +7687,7 @@ function printAntigravityScope(config) {
   if (!enabled) return;
   const source = config.antigravityT3Profile ? "selected T3 instance" : config.antigravityScope === "default" ? "local desktop/CLI" : "local desktop/CLI or a single unambiguous T3 instance";
   console.log(`Antigravity source: ${source}`);
-  console.log(`Antigravity upload window: last ${ANTIGRAVITY_RETENTION_DAYS} days` + (config.antigravitySince ? `, at or after ${config.antigravitySince}` : ""));
+  console.log(`Antigravity upload window: family membership start, otherwise last ${ANTIGRAVITY_RETENTION_DAYS} days` + (config.antigravitySince ? `, at or after ${config.antigravitySince}` : ""));
 }
 async function preview(args) {
   if (args.includes("--personal")) return previewRegularUsage(true);
@@ -8058,7 +8075,7 @@ function privacy() {
   console.log("- \u9ED8\u8BA4\u81EA\u52A8\u68C0\u67E5\u5B98\u7F51\u7B7E\u540D\u66F4\u65B0\uFF0C\u4EC5\u4E0B\u8F7D\u66F4\u65B0\u6E05\u5355\u4E0E\u91C7\u96C6\u5668\uFF0C\u4E0D\u53D1\u9001\u914D\u5BF9\u6216\u7528\u91CF\u4FE1\u606F\u3002\u53EF\u7528 auto-update off \u5173\u95ED\u3002");
   console.log("- \u4E0A\u4F20\uFF1AToken \u6570\u91CF\u3001\u5DE5\u5177\u3001\u6A21\u578B\u3001\u65F6\u95F4\u3001\u968F\u673A\u8BBE\u5907\u6807\u8BC6\u548C\u540C\u6B65\u72B6\u6001");
   console.log("- \u4EC5\u5728\u542F\u7528 personal \u540E\u8BFB\u53D6\u672C\u673A\u5404\u5DE5\u5177\u548C\u6240\u6709\u672C\u5730 Antigravity \u914D\u7F6E\u7684\u5386\u53F2\u7528\u91CF\uFF0C\u6309\u65E5\u6C47\u603B\u5230\u4E2A\u4EBA\u7EDF\u8BA1\u3002");
-  console.log("- \u542F\u7528\u5BB6\u5EAD Antigravity \u540E\uFF0C\u4E0A\u4F20\u6700\u8FD1 31 \u5929\u7684\u8C03\u7528\u7528\u91CF\u3001\u54C8\u5E0C\u8C03\u7528\u6807\u8BC6\u548C\u53EF\u7528\u7684\u989D\u5EA6\u7A97\u53E3");
+  console.log("- \u5BB6\u5EAD Antigravity \u4ECE\u83B7\u51C6\u7EDF\u8BA1\u7684\u8D77\u70B9\u81EA\u52A8\u6838\u9A8C\u5386\u53F2\uFF0C\u8865\u4F20\u7F3A\u5931\u7528\u91CF\u3001\u54C8\u5E0C\u8C03\u7528\u6807\u8BC6\u548C\u53EF\u7528\u989D\u5EA6\u7A97\u53E3");
   console.log("- \u672C\u4EBA\u540C\u610F\u81EA\u52A8\u5339\u914D\u540E\uFF0C\u8BBE\u5907\u4EC5\u5728\u672C\u673A\u6BD4\u5BF9\u5BB6\u5EAD\u540D\u5355\u3002\u4EC5\u5339\u914D\u65F6\u53D1\u9001\u672C\u6B21\u6838\u5BF9\u6458\u8981\uFF0C\u7EC4\u5185\u53EF\u89C1\u786E\u8BA4\u7684\u90AE\u7BB1\u3002");
   console.log("- \u4E0D\u4E0A\u4F20\uFF1A\u63D0\u793A\u8BCD\u3001\u56DE\u590D\u3001\u4EE3\u7801\u3001\u6587\u4EF6\u6B63\u6587\u3001\u9879\u76EE\u540D\u548C\u672C\u673A\u6587\u4EF6\u8DEF\u5F84");
   console.log("- \u4E0D\u4E0A\u4F20\uFF1AAPI Key\u3001Cookie\u3001\u5BC6\u7801\u3001OAuth Token \u548C\u8D26\u53F7\u989D\u5EA6\u51ED\u8BC1");

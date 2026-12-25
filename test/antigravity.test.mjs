@@ -297,6 +297,7 @@ if (process.env.AGY_MOCK_SCHEDULER || process.env.AGY_DISABLE_SQLITE_CLI) {
   };
   syncBuiltinESMExports();
 }
+const cloudIds = new Set(JSON.parse(process.env.AGY_CLOUD || "[]"));
 let calls = 0;
 globalThis.fetch = async (url, request) => {
   const body = JSON.parse(request.body);
@@ -313,13 +314,17 @@ globalThis.fetch = async (url, request) => {
   if (url.endsWith("/antigravity/events") && body.verify) {
     const ids = body.verify.map(e => e.eventId);
     return Response.json({ok:true,data:{checked:ids.length,
-      missing: !calls && process.env.AGY_MISSING ? ids : [],
+      missing: process.env.AGY_CLOUD ? ids.filter(id => !cloudIds.has(id)) :
+        !calls && process.env.AGY_MISSING ? ids : [],
       conflicts: process.env.AGY_CONFLICT ? ids : []}});
   }
   if (url.endsWith("/antigravity/events")) {
     calls += 1;
     if (calls === Number(process.env.AGY_FAIL_BATCH)) return Response.json({ok:false,message:"fixture temporary failure"},{status:503});
     const totalTokens = body.events.reduce((sum,event) => sum + event.totalTokens,0);
+    if (process.env.AGY_CLOUD && !process.env.AGY_DROP_WRITES) {
+      for (const e of body.events) cloudIds.add(e.eventId);
+    }
     const mismatch = calls === Number(process.env.AGY_MISMATCH_BATCH);
     return Response.json({ok:true,data:{accepted:body.events.length,uniqueResponses:body.events.length,totalTokens:totalTokens + (mismatch ? 1 : 0)}});
   }
@@ -384,7 +389,7 @@ test("opt-in is paired locally and coverage is sent only after all upload acknow
   const disabled = await requestLog(home);
   assert.equal(disabled.some(({ url }) => url.endsWith("/antigravity/events")), false);
   const disabledHeartbeat = disabled.find(({ url }) => url.endsWith("/heartbeat")).body;
-  assert.equal(disabledHeartbeat.collectorVersion, "0.5.1");
+  assert.equal(disabledHeartbeat.collectorVersion, "0.5.2");
   assert.equal(disabledHeartbeat.antigravityStatus.state, "disabled");
   assert.equal(disabledHeartbeat.antigravityScannedAt, undefined);
 
@@ -816,4 +821,54 @@ test("personal sync distinguishes a pending CLI archive from an upload failure a
   const repeated = await status();
   assert.equal(repeated.personal.tokens.Antigravity, 2040);
   assert.equal(repeated.scannedChanges, 0);
+});
+
+test("upgraded family collectors replay authorized history, recover old ACK gaps and resume without duplicating writes", {
+  skip: !sqlite,
+}, async t => {
+  const home = await fixtureHome(t);
+  const start = Date.now() - 65 * 86_400_000;
+  const at = ms => new Date(start + ms).toISOString();
+  const since = at(0);
+  const rows = Array.from({ length: 503 }, (_, i) =>
+    [i, generation(usage({ response: "old-" + i }), { at: at(i - 1) })]);
+  await database(home, "antigravity-cli", "archive.db", { generationRows: rows });
+  fixtureCommand(home, "pair", "--code", "TEST-CODE", "--antigravity-only");
+  await requestLog(home);
+  const run = async (cloud, extra = {}, ledgerSince = since) => {
+    fixtureRun(home, ["run", "--once"], { env: {
+      AGY_CLOUD: JSON.stringify(cloud), AGY_CHECK: JSON.stringify({ ledgerVersion: 1, ledgerSince }), ...extra,
+    } });
+    const requests = await requestLog(home);
+    const batches = requests.filter(({ body }) => body.events);
+    assert.ok(batches.every(({ body }) => body.historySince === ledgerSince && body.events.length <= 100));
+    const writes = batches.flatMap(({ body }) => body.events);
+    const status = requests.find(({ body }) => body.antigravityStatus).body.antigravityStatus;
+    return { status, writes, audits: requests.filter(({ body }) => body.verify).map(({ body }) => body.verify.length) };
+  };
+  const interrupted = await run([], { AGY_FAIL_BATCH: "2" });
+  assert.equal(interrupted.status.state, "upload_failed");
+  assert.equal(interrupted.status.accepted, 100);
+  const initialIds = interrupted.writes.slice(0, 100).map(e => e.eventId);
+  const resumed = await run(initialIds);
+  assert.equal(resumed.status.state, "complete");
+  assert.deepEqual(resumed.status.ledger, { since, checked: 502, repaired: 0, conflicts: 0 });
+  assert.deepEqual(resumed.audits, [500, 400, 2, 2]);
+  const cloud = [...initialIds, ...resumed.writes.map(e => e.eventId)];
+  assert.equal(new Set(cloud).size, 502);
+  assert.equal(cloud.length, 502);
+  assert.ok(interrupted.writes.concat(resumed.writes).every(e => e.startedAt >= since));
+  assert.ok(interrupted.writes.concat(resumed.writes).some(e => e.startedAt === since));
+  const missing = cloud.slice(1);
+  assert.equal((await run(missing, { AGY_DROP_WRITES: "1" })).status.state, "upload_failed");
+  const repaired = await run(missing);
+  assert.equal(repaired.status.ledger.repaired, 1);
+  assert.deepEqual(repaired.writes.map(e => e.eventId), [cloud[0]]);
+  const replayed = await run(cloud);
+  assert.equal(replayed.writes.length, 0);
+  assert.deepEqual(replayed.audits, [500, 2]);
+  const narrower = await run([], {}, at(501));
+  assert.deepEqual(narrower.writes.map(e => e.startedAt), [at(501)]);
+  assert.equal(narrower.status.ledger.checked, 1);
+  assert.equal((await run([], {}, "invalid")).status.state, "partial");
 });

@@ -41,7 +41,7 @@ import {
 } from "./antigravity.mjs";
 
 import { gzipSync } from "node:zlib";
-const VERSION = "0.5.1";
+const VERSION = "0.5.2";
 export const PRICING_VERSION = pricingCatalog.catalogVersion;
 const STATE_VERSION = 7;
 const PAIR_URL =
@@ -2391,10 +2391,12 @@ function antigravityUploadEvent(event) {
   };
 }
 
-function antigravityCoverageStart(now, configuredSince) {
+function antigravityCoverageStart(now, configuredSince, memberSince) {
   const retainedSince = now.getTime() - ANTIGRAVITY_RETENTION_DAYS * 86_400_000;
-  const earlier = Date.parse(configuredSince);
-  return new Date(Number.isFinite(earlier) ? Math.max(retainedSince, earlier) : retainedSince).toISOString();
+  // A current, authenticated membership supplies its own history floor.
+  // Without it, retain the previous local-only upload window.
+  const floor = memberSince ? Date.parse(memberSince) : retainedSince;
+  return new Date(Math.max(floor, configuredSince ? Date.parse(configuredSince) : floor)).toISOString();
 }
 
 function antigravityStatus(state, now, scan, accepted = 0, coverageSince) {
@@ -2437,7 +2439,7 @@ async function antigravityRequest(config, payload, url = ANTIGRAVITY_UPLOAD_URL)
   }, { timeoutMs: url === HEARTBEAT_URL ? 10_000 : UPLOAD_REQUEST_TIMEOUT_MS, attempts: 1 });
 }
 
-// Compare each response in the weekly window, including entries in the local ACK cache.
+// Compare each authorized response, including entries in the local ACK cache.
 // A different value is not an instruction to overwrite the other device's record.
 async function verifyAntigravityLedger(config, records) {
   const missing = new Set();
@@ -2503,10 +2505,15 @@ async function syncAntigravity(config) {
   const unverified = () => blocked(binding ? { bindingId: binding.bindingId, state: "unavailable" } : null);
   if (binding?.requireMatch && first !== "matched") return unverified();
   if (combined && !await verify().then(() => true, () => false)) return unverified();
-  let scan;
+  const useLedger = settings.ledgerVersion === 1;
+  const memberSince = useLedger ? settings.ledgerSince : undefined;
+  if (memberSince !== undefined && (typeof memberSince !== "string" ||
+      !Number.isFinite(Date.parse(memberSince)) || Date.parse(memberSince) > now.getTime())) return blocked();
+  let scan, coverageSince;
   try {
+    coverageSince = antigravityCoverageStart(now, config.antigravitySince, memberSince);
     scan = await readAntigravityUsage({
-      homeDir: HOME_DIR, now, t3Profile: config.antigravityT3Profile, scope: config.antigravityScope,
+      homeDir: HOME_DIR, now, since: coverageSince, t3Profile: config.antigravityT3Profile, scope: config.antigravityScope,
     });
   } catch {
     return blocked();
@@ -2527,7 +2534,6 @@ async function syncAntigravity(config) {
   } catch (error) {
     if (error.code !== "ENOENT") return blocked();
   }
-  let coverageSince = antigravityCoverageStart(now, config.antigravitySince);
   if (guard && guard.deviceId === config.deviceId) {
     if (guard.paused) {
       if (binding && accountCheck.state !== "matched") return blocked(accountCheck);
@@ -2535,7 +2541,8 @@ async function syncAntigravity(config) {
       await replacePrivateJson(guardPath, { deviceId: config.deviceId, since: coverageSince });
     } else if (guard.since > coverageSince) coverageSince = guard.since;
   }
-  const context = { scope: scan.scope, ...(accountCheck ? { accountCheck } : {}) };
+  const context = { scope: scan.scope, ...(accountCheck ? { accountCheck } : {}),
+    ...(memberSince ? { historySince: memberSince } : {}) };
   let ledger;
   let state = scan.state;
   const profileResolved = state !== "profile_required";
@@ -2550,47 +2557,54 @@ async function syncAntigravity(config) {
     const before = samePairing ? asObject(stored.events) || {} : {};
     const observed = {};
     const confirmed = { ...before };
-    const auditSince = [coverageSince, new Date(now.getTime() - 7 * 86_400_000).toISOString(),
-      settings.ledgerSince || ""].sort().at(-1);
-    const recent = settings.ledgerVersion === 1 ? scopedRecords.filter((e) => e.startedAt >= auditSince) : [];
+    let repaired = 0;
+    let conflicts = 0;
     try {
-      const audit = await verifyAntigravityLedger(config, recent);
-      const changes = [];
-      const repairs = [];
-      for (const record of scopedRecords) {
-        const event = antigravityUploadEvent(record);
-        const digest = createHash("sha256").update(JSON.stringify(event)).digest("hex");
-        observed[event.eventId] = digest;
-        if (settings.ledgerVersion === 1 && event.startedAt >= auditSince) {
-          if (audit.conflicts.has(event.eventId)) continue;
-          if (!audit.missing.has(event.eventId)) {
-            confirmed[event.eventId] = digest;
-            continue;
-          }
-          if (before[event.eventId]) repairs.push(record);
-        } else if (before[event.eventId] === digest) continue;
-        changes.push(event);
-      }
-      for (let index = 0; index < changes.length; index += ANTIGRAVITY_UPLOAD_BATCH_SIZE) {
-        const events = changes.slice(index, index + ANTIGRAVITY_UPLOAD_BATCH_SIZE);
-        const data = await antigravityRequest(config, { events, ...context });
-        const totalTokens = events.reduce((sum, event) => sum + event.totalTokens, 0);
-        if (data?.accepted !== events.length ||
-            (Object.hasOwn(data, "uniqueResponses") && data.uniqueResponses !== events.length) ||
-            (Object.hasOwn(data, "totalTokens") && data.totalTokens !== totalTokens)) {
-          throw new Error("Antigravity batch receipt does not match the submitted calls.");
+      // Read back each page before moving on. A retry after an interrupted
+      // migration consults durable cloud rows even when the local ACK is stale.
+      for (let offset = 0; offset < scopedRecords.length; offset += 500) {
+        const page = scopedRecords.slice(offset, offset + 500);
+        const audit = useLedger ? await verifyAntigravityLedger(config, page) : null;
+        const changes = [];
+        for (const record of page) {
+          const event = antigravityUploadEvent(record);
+          const digest = createHash("sha256").update(JSON.stringify(event)).digest("hex");
+          observed[event.eventId] = digest;
+          if (audit) {
+            if (audit.conflicts.has(event.eventId)) continue;
+            if (!audit.missing.has(event.eventId)) {
+              confirmed[event.eventId] = digest;
+              continue;
+            }
+          } else if (before[event.eventId] === digest) continue;
+          changes.push(event);
         }
-        accepted += data.accepted;
-        for (const event of events) confirmed[event.eventId] = observed[event.eventId];
+        for (let index = 0; index < changes.length; index += ANTIGRAVITY_UPLOAD_BATCH_SIZE) {
+          const events = changes.slice(index, index + ANTIGRAVITY_UPLOAD_BATCH_SIZE);
+          const data = await antigravityRequest(config, { events, ...context });
+          const totalTokens = events.reduce((sum, event) => sum + event.totalTokens, 0);
+          if (data?.accepted !== events.length ||
+              (Object.hasOwn(data, "uniqueResponses") && data.uniqueResponses !== events.length) ||
+              (Object.hasOwn(data, "totalTokens") && data.totalTokens !== totalTokens)) {
+            throw new Error("Antigravity batch receipt does not match the submitted calls.");
+          }
+          accepted += data.accepted;
+          if (!audit) for (const event of events) confirmed[event.eventId] = observed[event.eventId];
+        }
+        if (audit) {
+          const after = await verifyAntigravityLedger(config, changes);
+          if (after.missing.size) throw new Error("Antigravity ledger readback incomplete.");
+          conflicts += audit.conflicts.size + after.conflicts.size;
+          for (const { eventId } of changes) {
+            if (after.conflicts.has(eventId)) continue;
+            if (before[eventId]) repaired++;
+            confirmed[eventId] = observed[eventId];
+          }
+        }
       }
-      if (settings.ledgerVersion === 1) {
-        const written = recent.filter((record) => audit.missing.has(record.eventId));
-        const after = await verifyAntigravityLedger(config, written);
-        if (after.missing.size) throw new Error("Antigravity ledger readback incomplete.");
-        const conflicts = audit.conflicts.size + after.conflicts.size;
+      if (useLedger) {
         if (conflicts) state = "partial";
-        ledger = { since: auditSince, checked: recent.length,
-          repaired: repairs.filter((record) => !after.conflicts.has(record.eventId)).length, conflicts };
+        ledger = { since: coverageSince, checked: scopedRecords.length, repaired, conflicts };
       }
     } catch {
       state = "upload_failed";
@@ -2784,7 +2798,7 @@ function printAntigravityScope(config) {
   const source = config.antigravityT3Profile ? "selected T3 instance" :
     config.antigravityScope === "default" ? "local desktop/CLI" : "local desktop/CLI or a single unambiguous T3 instance";
   console.log(`Antigravity source: ${source}`);
-  console.log(`Antigravity upload window: last ${ANTIGRAVITY_RETENTION_DAYS} days` +
+  console.log(`Antigravity upload window: family membership start, otherwise last ${ANTIGRAVITY_RETENTION_DAYS} days` +
     (config.antigravitySince ? `, at or after ${config.antigravitySince}` : ""));
 }
 
@@ -3202,7 +3216,7 @@ function privacy() {
   console.log("- 默认自动检查官网签名更新，仅下载更新清单与采集器，不发送配对或用量信息。可用 auto-update off 关闭。");
   console.log("- 上传：Token 数量、工具、模型、时间、随机设备标识和同步状态");
   console.log("- 仅在启用 personal 后读取本机各工具和所有本地 Antigravity 配置的历史用量，按日汇总到个人统计。");
-  console.log("- 启用家庭 Antigravity 后，上传最近 31 天的调用用量、哈希调用标识和可用的额度窗口");
+  console.log("- 家庭 Antigravity 从获准统计的起点自动核验历史，补传缺失用量、哈希调用标识和可用额度窗口");
   console.log("- 本人同意自动匹配后，设备仅在本机比对家庭名单。仅匹配时发送本次核对摘要，组内可见确认的邮箱。");
   console.log("- 不上传：提示词、回复、代码、文件正文、项目名和本机文件路径");
   console.log("- 不上传：API Key、Cookie、密码、OAuth Token 和账号额度凭证");

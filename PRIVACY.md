@@ -30,7 +30,7 @@
 
 ## 设备心跳
 
-启用 Antigravity 时，通过心跳接口预检账号绑定与对账范围，完成后发送设备心跳。家庭组对账通过原有用量接口发送响应标识与时间、模型、计数的 SHA-256 摘要，每批最多 500 条。心跳包含对账结果、来源类别和可选的账号核对结果。Bearer 凭据仍仅为本服务的 `deviceToken`，请求体包含 `collectorVersion` 及（启用 Antigravity 时）`antigravityStatus`（扫描覆盖计数、最近状态与当日汇总数）、`antigravityScannedAt` 与公开 `antigravityQuota` 窗口；不包含提示词、项目、路径或日志内容。
+启用 Antigravity 时，通过心跳接口预检账号绑定与对账范围，完成后发送设备心跳。家庭组对账通过原有用量接口发送响应标识与时间、模型、计数的 SHA-256 摘要，每批最多 500 条。家庭补采会回传服务器给出的成员统计起点 `historySince`，使用已选来源并遵守设备与账号保护时间，只补传这个范围内缺失的调用。心跳包含对账结果、来源类别和可选的账号核对结果。Bearer 凭据仍仅为本服务的 `deviceToken`，请求体包含 `collectorVersion` 及（启用 Antigravity 时）`antigravityStatus`（扫描覆盖计数、最近状态与当日汇总数）、`antigravityScannedAt` 与公开 `antigravityQuota` 窗口；不包含提示词、项目、路径或日志内容。
 
 ## 用量事件
 

@@ -435,15 +435,26 @@ function groupCalls(calls, personal = false) {
   return groups;
 }
 
-function deduplicateCalls(calls, now) {
-  const recentFrom = now.getTime() - ANTIGRAVITY_RETENTION_DAYS * 86_400_000;
+function usageStartTime(since, endTime) {
+  if (since === undefined) return endTime - ANTIGRAVITY_RETENTION_DAYS * 86_400_000;
+  const match = typeof since === "string" &&
+    /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.exec(since);
+  const time = match ? Date.parse(since) : NaN;
+  // Date.parse can normalize invalid calendar dates.
+  if (!Number.isFinite(time) || new Date(match[1] + "Z").toISOString().slice(0, 19) !== match[1]) {
+    throw new RangeError("Antigravity since must be a valid ISO timestamp with a time zone");
+  }
+  return time;
+}
+
+function deduplicateCalls(calls, startTime, endTime) {
   const events = [];
   let unattributedCalls = 0;
   let excludedCalls = 0;
   for (const group of groupCalls(calls)) {
     const startedAt = group.time.startedAt;
     const time = Date.parse(startedAt);
-    if (Number.isFinite(time) && time < recentFrom) continue;
+    if (Number.isFinite(time) && time < startTime) continue;
     const { model, provider } = group.model;
     if (provider === "Anthropic" || provider === "OpenAI") {
       excludedCalls += 1;
@@ -451,7 +462,7 @@ function deduplicateCalls(calls, now) {
     }
     const responseId = group.ids.get("response");
     if (!startedAt || !model?.startsWith("gemini-") || provider !== "Google" ||
-      !responseId || time > now.getTime()) {
+      !responseId || time > endTime) {
       unattributedCalls += 1;
       continue;
     }
@@ -998,7 +1009,10 @@ function decodeUsageRow(row, personal = false) {
   return row.kind === 0 ? parseGeneration(row.idx, blob, personal) : parseStep(row.idx, blob, personal);
 }
 
-export async function readAntigravityUsage({ homeDir, now, sqliteOnly = false, t3Profile, scope: requestedScope }) {
+export async function readAntigravityUsage({ homeDir, now, since, sqliteOnly = false, t3Profile, scope: requestedScope }) {
+  const endTime = (now || new Date()).getTime();
+  if (!Number.isFinite(endTime)) throw new RangeError("Invalid Antigravity scan time");
+  const startTime = usageStartTime(since, endTime);
   const discovery = await discoverDatabases(homeDir, t3Profile, requestedScope);
   const { files, roots, errors, unsupported, scope, t3Candidates, profileRequired } = discovery;
   const runtime = await sqliteRuntime({ sqliteOnly });
@@ -1036,7 +1050,7 @@ export async function readAntigravityUsage({ homeDir, now, sqliteOnly = false, t
       for (const call of callsFromRows(generations, steps, conversation)) calls.push(call);
     }
   }
-  const { events, unattributedCalls, excludedCalls } = deduplicateCalls(calls, now || new Date());
+  const { events, unattributedCalls, excludedCalls } = deduplicateCalls(calls, startTime, endTime);
   const coverage = {
     ...(discovery.sourceFiles ? { sourceFiles: discovery.sourceFiles } : {}),
     roots, sqlite: runtime.mode, scope, files: files.length, supportedFiles, failedFiles,
