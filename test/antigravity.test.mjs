@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -384,7 +384,7 @@ test("opt-in is paired locally and coverage is sent only after all upload acknow
   const disabled = await requestLog(home);
   assert.equal(disabled.some(({ url }) => url.endsWith("/antigravity/events")), false);
   const disabledHeartbeat = disabled.find(({ url }) => url.endsWith("/heartbeat")).body;
-  assert.equal(disabledHeartbeat.collectorVersion, "0.5.0");
+  assert.equal(disabledHeartbeat.collectorVersion, "0.5.1");
   assert.equal(disabledHeartbeat.antigravityStatus.state, "disabled");
   assert.equal(disabledHeartbeat.antigravityScannedAt, undefined);
 
@@ -777,4 +777,43 @@ test("personal sources are opt-in, independent of family quota, idempotent and r
   fixtureCommand(home, "personal", "off");
   fixtureCommand(home, "pair", "--code", "NEW-CODE", "--personal");
   assert.equal((await fixtureConfig(home)).personalSources, true);
+});
+
+test("personal sync distinguishes a pending CLI archive from an upload failure and rechecks without leaking details", { skip: !hasSQLite }, async (t) => {
+  const home = await fixtureHome(t);
+  const scope = "antigravity-cli";
+  const uuid = "10000000-1111-4222-8333-100000000000";
+  const empty = await database(home, scope, uuid + ".db", { generationRows: [], stepRows: [] });
+  const pb = path.join(path.dirname(empty), uuid + ".pb");
+  const old = new Date(Date.now() - 45 * 86_400_000);
+  await writeFile(pb, "unknown migration data");
+  for (const file of [empty, pb]) await utimes(file, old, old);
+  await database(home, scope, "live.db", { generationRows: [[1, generation(usage({ response: "live-count" }),
+    { at: new Date().toISOString() })]] });
+  fixtureCommand(home, "pair", "--code", "TEST-CODE");
+  fixtureCommand(home, "personal", "on");
+  await requestLog(home);
+  const sync = () => fixtureCommand(home, "run", "--verify-install");
+  const status = async () => JSON.parse(await readFile(path.join(home, "output", "status.json"), "utf8"));
+  assert.match(sync().stderr, /1 份旧档/);
+  const first = await status();
+  assert.equal(first.ok, true);
+  assert.equal(first.personal.historyComplete, false);
+  assert.equal(first.personal.pendingArchives, 1);
+  assert.equal(first.personal.tokens.Antigravity, 1020);
+  const requests = await requestLog(home);
+  assert.equal(requests.some(({ url }) => url.endsWith("/antigravity/events")), false);
+  assert.doesNotMatch(JSON.stringify(requests), /pendingArchive|historyComplete|10000000-1111|live-count/);
+  await database(home, scope, uuid + ".db.bak", {
+    generationRows: [[3, generation(usage({ response: "restored" }), { at: old.toISOString() })]],
+  });
+  sync();
+  const next = await status();
+  assert.equal(next.personal.historyComplete, true);
+  assert.equal(next.personal.tokens.Antigravity, 2040);
+  assert.equal(next.personal.pendingArchives, undefined);
+  sync();
+  const repeated = await status();
+  assert.equal(repeated.personal.tokens.Antigravity, 2040);
+  assert.equal(repeated.scannedChanges, 0);
 });

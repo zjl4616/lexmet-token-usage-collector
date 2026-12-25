@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -168,4 +168,103 @@ test("personal Antigravity prefers the complete mirror of a measured call", { sk
   assert.deepEqual(events.map(({ inputTokens, outputTokens }) => inputTokens + outputTokens), [1020]);
   const family = await readAntigravityUsage({ homeDir, now, scope: "default" });
   assert.deepEqual(family.events.map(({ totalTokens }) => totalTokens), [970]);
+});
+
+test("personal diagnostics distinguish unreadable rows, unresolved files and missing times without leaking paths", { skip: !hasSqlite }, async (t) => {
+  const { personalDailyUsage } = await import("../src/token-usage-collector.mjs");
+  const homeDir = await fixtureHome(t);
+  const storage = path.join(homeDir, ".gemini", "antigravity-cli");
+  const db = await database(storage, "private-name.db", [
+    [1, generation(usage({ id: "private-valid" }))],
+    [2, generation(usage({ id: "private-undated" }), { at: null })],
+    [3, Buffer.from([255])],
+    [4, Buffer.from([255])],
+  ]);
+  await writeFile(path.join(path.dirname(db), "private-orphan.pb"), "unknown");
+  const result = await personalDailyUsage(homeDir, new Map(), now.getTime());
+  assert.deepEqual(result.failedSources, ["Antigravity"]);
+  assert.deepEqual(result.antigravityIssues, {
+    "cli.invalidRow": 2, "cli.unverifiedLegacy": 1, "cli.missingTime": 1,
+  });
+  assert.equal(result.events.length, 1);
+  assert.equal(result.events[0].totalTokens, 970);
+  assert.doesNotMatch(JSON.stringify(result), /private-|antigravity-cli|lexmet-personal-agy-/);
+});
+
+test("personal reads committed WAL counters without an application checkpoint or double count", { skip: !sqlite }, async (t) => {
+  const homeDir = await fixtureHome(t);
+  const storage = path.join(homeDir, ".gemini", "antigravity");
+  const file = await database(storage, "journal.db", []);
+  const writer = new sqlite.DatabaseSync(file);
+  try {
+    writer.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;");
+    const insert = writer.prepare("INSERT INTO gen_metadata VALUES (?,?)");
+    insert.run(1, generation(usage({ id: "committed" }), { at: historical }));
+    writer.exec("BEGIN;");
+    insert.run(2, generation(usage({ id: "uncommitted" })));
+    async function scan() {
+      const events = [];
+      const result = await readPersonalAntigravity({ homeDir, now, emit: (event) => events.push(event) });
+      assert.deepEqual(result.failedSources, []);
+      assert.deepEqual(events.map((e) => e.startedAt), [historical]);
+    }
+    await scan();
+    writer.exec("ROLLBACK; PRAGMA wal_checkpoint(TRUNCATE);");
+    await scan();
+  } finally {
+    writer.close();
+  }
+});
+
+test("empty CLI migration retains an explicit history gap until a measured copy appears, even across repeated scans", { skip: !hasSqlite }, async (t) => {
+  const { personalDailyUsage } = await import("../src/token-usage-collector.mjs");
+  const home = await fixtureHome(t);
+  const cli = path.join(home, ".gemini", "antigravity-cli");
+  const uuid = "a2345678-9abc-4abc-8abc-abc123456789";
+  const file = await database(cli, uuid + ".db", []);
+  const pb = path.join(path.dirname(file), uuid + ".pb");
+  await writeFile(pb, "unverified legacy format");
+  const old = new Date(historical);
+  const scan = () => personalDailyUsage(home, new Map(), now.getTime());
+  for (const f of [file, pb]) await utimes(f, old, old);
+  assert.deepEqual((await scan()).failedSources, ["Antigravity"]); // no usable CLI calls
+  const live = await database(cli, "current.db", [[1, generation(usage({ id: "live" }))]]);
+  await utimes(pb, now, now);
+  assert.deepEqual((await scan()).failedSources, ["Antigravity"]); // not an old archive
+  await utimes(pb, old, old);
+  for (let i = 0; i < 2; i++) {
+    const result = await scan();
+    assert.deepEqual(result.failedSources, []);
+    assert.equal(result.pendingArchives, 1);
+    assert.deepEqual(result.antigravityIssues, { "cli.pendingArchive": 1 });
+    assert.deepEqual(result.events.map((event) => event.totalTokens), [970]);
+  }
+  const restored = await database(cli, uuid.toUpperCase() + ".db.bak",
+    [[2, generation(usage({ id: "archived" }), { at: historical })]]);
+  await copyFile(restored, path.join(path.dirname(live), uuid + ".sqlite.backup"));
+  await copyFile(live, live + ".old");
+  for (let i = 0; i < 2; i++) {
+    const recovered = await scan();
+    assert.deepEqual(recovered.failedSources, []);
+    assert.equal(recovered.pendingArchives, undefined);
+    assert.equal(recovered.antigravityIssues, undefined);
+    assert.deepEqual(recovered.events.map((event) => event.totalTokens), [970, 970]);
+  }
+});
+
+test("corrupt or non-metered companions do not certify an unread legacy file", { skip: !hasSqlite }, async (t) => {
+  const homeDir = await fixtureHome(t);
+  const cli = path.join(homeDir, ".gemini", "antigravity-cli");
+  const uuid = "a2345678-9abc-4abc-8abc-abc123456789";
+  const file = await database(cli, uuid + ".db", [], [[1, step(null)]]);
+  const pb = path.join(path.dirname(file), uuid + ".pb");
+  await writeFile(pb, "legacy");
+  await writeFile(file + ".old", "corrupt backup");
+  for (const f of [file, pb]) await utimes(f, new Date(historical), new Date(historical));
+  await database(cli, "live.db", [[1, generation(usage({ id: "live" }))]]);
+  const reasons = [];
+  const result = await readPersonalAntigravity({ homeDir, now, emit() {}, onIssue: (src, reason) => reasons.push(reason) });
+  assert.deepEqual(result.failedSources, ["cli"]);
+  assert.equal(result.pendingArchives, undefined);
+  assert.deepEqual(reasons.sort(), ["databaseRead", "unverifiedLegacy"]);
 });

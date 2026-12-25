@@ -1,6 +1,6 @@
 # LexMet Token Usage Collector
 
-词元用量（LexMet）本地采集器的公开审计源码。当前版本为 `0.5.0`，支持 Windows、macOS 和 Linux，读取 Codex、Claude Code、Hermes 及（启用时）Antigravity 的本地结构化 Token 计数，并每 1 小时向词元用量服务同步一次。
+词元用量（LexMet）本地采集器的公开审计源码。当前版本为 `0.5.1`，支持 Windows、macOS 和 Linux，读取 Codex、Claude Code、Hermes 及（启用时）Antigravity 的本地结构化 Token 计数，并每 1 小时向词元用量服务同步一次。
 
 正式网站：<https://www.lexmet.com/>
 
@@ -90,6 +90,12 @@ npm run verify:release
 ## 许可证
 
 本仓库用于公开安全和隐私审计，不代表开放商用授权。详见 [LICENSE](LICENSE) 和 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+### 0.5.1 旧会话补采
+
+- 个人多工具采集读取 Antigravity 会话数据库和同目录下的 SQLite 备份（`.bak`、`.backup`、`.old`）。按调用去重，读取 WAL 中已提交的计量。
+- 对同名库两张计量表均为空、文件和库都超过 31 天、无待处理日志且还有其他可用 CLI 计量的旧档，单独保留历史缺口提示。每次同步重查，出现可验证计量后补采。不会用文件大小或时间估算用量。
+- 运行 `status` 或 `preview --personal` 可见旧档提示。本机 `status.json` 中 `ok` 表示本次同步状态，`personal.historyComplete` 为 false 表示仍有已知缺口。异常分类和数量仅保存在本机。孤立旧文件、损坏数据库和缺失调用时间仍报告失败。
 
 ### 0.5.0 个人多工具采集
 

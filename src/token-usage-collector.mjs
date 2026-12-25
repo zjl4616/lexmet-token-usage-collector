@@ -41,7 +41,7 @@ import {
 } from "./antigravity.mjs";
 
 import { gzipSync } from "node:zlib";
-const VERSION = "0.5.0";
+const VERSION = "0.5.1";
 export const PRICING_VERSION = pricingCatalog.catalogVersion;
 const STATE_VERSION = 7;
 const PAIR_URL =
@@ -1894,6 +1894,13 @@ const personalTools = new Set(personalReaders.flatMap(([, names]) => names));
 export async function personalDailyUsage(homeDir, previous = new Map(), now = Date.now()) {
   const buckets = new Map();
   const failed = new Set();
+  // Local diagnostics only. Never persist paths, conversation identifiers or errors.
+  const antigravityIssues = {};
+  let pendingArchives = 0;
+  function onIssue(source, reason) {
+    const key = source + "." + reason;
+    antigravityIssues[key] = (antigravityIssues[key] || 0) + 1;
+  }
   let files = 0;
   for (const [read, sources] of personalReaders) {
     const emit = (row) => {
@@ -1904,6 +1911,7 @@ export async function personalDailyUsage(homeDir, previous = new Map(), now = Da
       if (!Number.isFinite(time) || time > now || time < Date.UTC(2020, 0) ||
           ![inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens,
             inputTokens + outputTokens].every(n => Number.isSafeInteger(n) && n >= 0)) {
+        if (source === "Antigravity") onIssue("usage", "invalidCountersOrTime");
         failed.add(source);
         return;
       }
@@ -1919,10 +1927,12 @@ export async function personalDailyUsage(homeDir, previous = new Map(), now = Da
           totalTokens: inputTokens + outputTokens });
     };
     try {
-      const result = await read({ homeDir, now, emit });
+      const result = await read({ homeDir, now, emit, ...(read === readPersonalAntigravity ? { onIssue } : {}) });
       files += result.files;
+      if (read === readPersonalAntigravity) pendingArchives = result.pendingArchives || 0;
       for (const name of result.failedSources) failed.add(sources.includes(name) ? name : sources[0]);
     } catch {
+      if (read === readPersonalAntigravity) onIssue("usage", "scanFailed");
       for (const source of sources) failed.add(source);
     }
   }
@@ -1932,7 +1942,9 @@ export async function personalDailyUsage(homeDir, previous = new Map(), now = Da
     const id = sessionStateKey(event);
     events.set(id, mergeUsageSnapshots(events.get(id), event));
   }
-  return { events: [...events.values()], files, failedSources: [...failed].sort() };
+  return { events: [...events.values()], files, failedSources: [...failed].sort(),
+    ...(pendingArchives ? { pendingArchives } : {}),
+    ...(Object.keys(antigravityIssues).length ? { antigravityIssues } : {}) };
 }
 
 async function scanUsage({ ignoreState = false, personal = false, binding = "" } = {}) {
@@ -2060,7 +2072,8 @@ async function scanUsage({ ignoreState = false, personal = false, binding = "" }
     dailyEvents.push(...extra.events);
     const tokens = {};
     for (const event of dailyEvents) tokens[event.source] = (tokens[event.source] || 0) + event.totalTokens;
-    coverage = { files: extra.files, failedSources: extra.failedSources, tokens };
+    const { events: _events, ...diagnostics } = extra;
+    coverage = { ...diagnostics, tokens, historyComplete: !extra.pendingArchives && !extra.failedSources.length };
   }
   // Codex can archive a live rollout during the scan. Retry before sending
   // any snapshot that could have missed the replacement.
@@ -2661,7 +2674,7 @@ async function runPairedUsage(args) {
     try {
       const binding = createHash("sha256").update(config.deviceToken).digest("hex");
       scan = await scanUsage({ personal: config.personalSources === true, binding });
-      if (scan.coverage?.failedSources.length) console.warn("部分个人来源待读取：" + scan.coverage.failedSources.join("、"));
+      printPersonalCoverage(scan.coverage);
       if (scan.needsReconcile) {
         const result = await reconcileEvents(config, scan.events);
         accepted = numberValue(result.accepted);
@@ -2704,9 +2717,17 @@ async function runPairedUsage(args) {
   else if ((pinned || args.includes("--verify-install")) && !ok) process.exitCode = 2;
 }
 
+function printPersonalCoverage(coverage) {
+  if (coverage?.failedSources?.length) console.warn("部分个人来源待读取：" + coverage.failedSources.join("、"));
+  if (coverage?.pendingArchives) {
+    console.warn("Antigravity 有 " + coverage.pendingArchives +
+      " 份旧档未找到可验证的计量。保留已有统计，每次同步自动复查。");
+  }
+}
+
 async function previewRegularUsage(personal = false) {
   const scan = await scanUsage({ ignoreState: true, personal });
-  if (scan.coverage?.failedSources.length) console.warn("部分个人来源待读取：" + scan.coverage.failedSources.join("、"));
+  printPersonalCoverage(scan.coverage);
   const totals = new Map();
   let totalTokens = 0;
   let cachedInputTokens = 0;
@@ -3144,6 +3165,7 @@ async function status() {
   console.log(`设备配对：${config?.deviceToken ? "已配对" : "未配对"}`);
   console.log(`后台任务：${serviceStatus() ? "已安装" : "未安装"}`);
   console.log(`最近同步：${last?.completedAt || "尚未同步"}`);
+  if (config?.personalSources) printPersonalCoverage(last?.personal);
   printAntigravityScope(config);
   if (config?.antigravity === true) {
     if (last?.antigravity?.state) printAntigravityStatus(last.antigravity);

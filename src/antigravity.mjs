@@ -1049,6 +1049,18 @@ export async function readAntigravityUsage({ homeDir, now, sqliteOnly = false, t
   return { events, ...coverage, state, complete: state === "complete" };
 }
 
+// Retained SQLite copies use the same conversation identity as the live file.
+// Leave family discovery and its account boundaries unchanged.
+const PERSONAL_DATABASE = /\.(?:db|sqlite3?)(?:\.(?:bak|backup|old))?$/i;
+const CONVERSATION_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const PERSONAL_ARCHIVE_AGE = 31 * 86_400_000;
+
+function personalStem(file) {
+  const stem = file.replace(PERSONAL_DATABASE, "");
+  const name = path.basename(stem);
+  return CONVERSATION_ID.test(name) ? path.join(path.dirname(stem), name.toLowerCase()) : stem;
+}
+
 const PERSONAL_STORAGE = /^antigravity(?:-(?:cli|ide|acp))?(?:[-_.](?:archive|backup|old|snapshot|\d{4})(?:[-_.].*)?)?$/i;
 const CONVERSATION_STORAGE = /^(?:conversations|archived[-_]conversations)(?:[-_.].+)?$/i;
 const ARCHIVE_STORAGE = /^(?:archive|backup)s?$/i;
@@ -1109,9 +1121,9 @@ async function discoverPersonalDatabases(home, failedSources) {
         const location = path.join(directory, item.name);
         if (item.isDirectory()) {
           pending.push(location);
-        } else if (SQLITE_FILE.test(item.name)) {
+        } else if (PERSONAL_DATABASE.test(item.name)) {
           const file = await resolve(location, source, false);
-          if (!file || !SQLITE_FILE.test(file)) failedSources.add(source);
+          if (!file || !PERSONAL_DATABASE.test(file)) failedSources.add(source);
           else if (!files.has(file)) files.set(file, source);
         } else if (LEGACY_CONVERSATION_FILE.test(item.name)) {
           legacy.set(location, source);
@@ -1174,22 +1186,55 @@ async function discoverPersonalDatabases(home, failedSources) {
   return { files, legacy, sidecars };
 }
 
-export async function readPersonalAntigravity({ homeDir, now = Date.now(), emit }) {
+// Only an unchanged, old CLI companion with a genuinely empty, readable
+// migration database qualifies. Never infer event times or counts from file dates.
+async function pendingLegacyArchive(runtime, file, database, now) {
+  const cutoff = Number(now) - PERSONAL_ARCHIVE_AGE;
+  const oldFile = (entry) => entry.isFile() && entry.size > 0 && entry.mtimeMs > 0 && entry.mtimeMs < cutoff;
+  if (!oldFile(await lstat(file)) || !oldFile(await lstat(database))) return false;
+  for (const suffix of ["-wal", "-journal"]) {
+    try {
+      const sidecar = await lstat(database + suffix);
+      if (!sidecar.isFile() || sidecar.size) return false;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  const sql = "SELECT NOT EXISTS(SELECT 1 FROM gen_metadata) AND NOT EXISTS(SELECT 1 FROM steps) AS empty;";
+  if (!runtime.DatabaseSync) return sqliteCliQuery(runtime, database, sql).trim() === "1";
+  const db = new runtime.DatabaseSync(database, { readOnly: true });
+  try {
+    db.exec(SQLITE_READ_PRAGMAS);
+    return db.prepare(sql).get().empty === 1;
+  } finally {
+    db.close();
+  }
+}
+
+export async function readPersonalAntigravity({ homeDir, now = Date.now(), emit, onIssue }) {
   const failedSources = new Set();
+  function fail(source, reason) {
+    failedSources.add(source);
+    onIssue?.(source, reason);
+  }
   let home;
   try {
     home = await realpath(homeDir);
   } catch (error) {
-    if (error.code !== "ENOENT") failedSources.add("home");
+    if (error.code !== "ENOENT") fail("home", "discovery");
     return { files: 0, failedSources: [...failedSources] };
   }
   const { files, legacy, sidecars } = await discoverPersonalDatabases(home, failedSources);
+  for (const source of failedSources) onIssue?.(source, "discovery");
   const calls = [];
   const verifiedFiles = new Set();
   const verifiedConversations = new Set();
+  const emptyDatabases = new Map();
+  const measuredSources = new Set();
+  const runtime = files.size ? await sqliteRuntime() : null;
+  let pendingArchives = 0;
   if (files.size) {
-    const runtime = await sqliteRuntime();
-    if (!runtime.mode) failedSources.add("sqlite");
+    if (!runtime.mode) fail("sqlite", "runtime");
     const query = runtime.DatabaseSync ? queryNative : queryCli;
     for (const [file, source] of files) {
       if (!runtime.mode) break;
@@ -1201,41 +1246,57 @@ export async function readPersonalAntigravity({ homeDir, now = Date.now(), emit 
             const metadata = decodeUsageRow(row, true);
             if (metadata) (row.kind === 0 ? generations : steps).push(metadata);
           } catch {
-            failedSources.add(source);
+            fail(source, "invalidRow");
           }
         });
         if (!supported) {
           // Interrupted conversation creation can leave an empty SQLite shell.
-          if ((await lstat(file)).size > 0) failedSources.add(source);
+          if ((await lstat(file)).size > 0) fail(source, "unsupportedDatabase");
           continue;
         }
-        const conversation = path.basename(file).replace(SQLITE_FILE, "");
-        if (generations.length || steps.length) {
-          verifiedFiles.add(file.replace(SQLITE_FILE, ""));
+        const stem = personalStem(file);
+        const conversation = path.basename(stem);
+        const measured = callsFromRows(generations, steps, conversation, true);
+        if (measured.some((call) => call.startedAt && Date.parse(call.startedAt) <= now)) {
+          verifiedFiles.add(stem);
           verifiedConversations.add(conversation);
+          measuredSources.add(source);
+        } else if (source === "cli" && !generations.length && !steps.length && /\.db$/i.test(file)) {
+          emptyDatabases.set(stem, file);
         }
-        for (const call of callsFromRows(generations, steps, conversation, true)) {
-          calls.push({ ...call, file, source });
-        }
+        for (const call of measured) calls.push({ ...call, file, source });
       } catch {
-        failedSources.add(source);
+        fail(source, "databaseRead");
       }
     }
   }
   for (const [file, source] of legacy) {
-    const stem = file.replace(LEGACY_CONVERSATION_FILE, "");
+    const stem = personalStem(file.replace(LEGACY_CONVERSATION_FILE, ""));
     const name = path.basename(stem);
-    if (!verifiedFiles.has(stem) &&
-        !(/^[a-f0-9-]{36}$/i.test(name) && verifiedConversations.has(name))) failedSources.add(source);
+    if (verifiedFiles.has(stem) || (CONVERSATION_ID.test(name) && verifiedConversations.has(name))) continue;
+    if (source === "cli" && /\.pb$/i.test(file) && CONVERSATION_ID.test(name) &&
+        measuredSources.has(source) && emptyDatabases.has(stem)) {
+      try {
+        if (await pendingLegacyArchive(runtime, file, emptyDatabases.get(stem), now)) {
+          pendingArchives++;
+          onIssue?.(source, "pendingArchive");
+          continue;
+        }
+      } catch {
+        fail(source, "archiveCheck");
+        continue;
+      }
+    }
+    fail(source, "unverifiedLegacy");
   }
   for (const [file, source] of sidecars) {
     const database = file.replace(/-wal$/i, "");
-    if (!files.has(database) && !await existingRealpath(database)) failedSources.add(source);
+    if (!files.has(database) && !await existingRealpath(database)) fail(source, "orphanWal");
   }
   for (const group of groupCalls(calls, true)) {
     const startedAt = group.time.startedAt;
     if (!startedAt) {
-      failedSources.add(group.time.source);
+      fail(group.time.source, "missingTime");
       continue;
     }
     if (Date.parse(startedAt) > now) continue;
@@ -1246,7 +1307,8 @@ export async function readPersonalAntigravity({ homeDir, now = Date.now(), emit 
       startedAt, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens,
     });
   }
-  return { files: files.size, failedSources: [...failedSources].sort() };
+  return { files: files.size, failedSources: [...failedSources].sort(),
+    ...(pendingArchives ? { pendingArchives } : {}) };
 }
 
 function agyExecutable(homeDir) {

@@ -2211,6 +2211,14 @@ async function readAntigravityUsage({ homeDir, now, sqliteOnly = false, t3Profil
   const state = scanState({ ...coverage, profileRequired });
   return { events, ...coverage, state, complete: state === "complete" };
 }
+var PERSONAL_DATABASE = /\.(?:db|sqlite3?)(?:\.(?:bak|backup|old))?$/i;
+var CONVERSATION_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+var PERSONAL_ARCHIVE_AGE = 31 * 864e5;
+function personalStem(file) {
+  const stem = file.replace(PERSONAL_DATABASE, "");
+  const name = path.basename(stem);
+  return CONVERSATION_ID.test(name) ? path.join(path.dirname(stem), name.toLowerCase()) : stem;
+}
 var PERSONAL_STORAGE = /^antigravity(?:-(?:cli|ide|acp))?(?:[-_.](?:archive|backup|old|snapshot|\d{4})(?:[-_.].*)?)?$/i;
 var CONVERSATION_STORAGE = /^(?:conversations|archived[-_]conversations)(?:[-_.].+)?$/i;
 var ARCHIVE_STORAGE = /^(?:archive|backup)s?$/i;
@@ -2262,9 +2270,9 @@ async function discoverPersonalDatabases(home, failedSources) {
         const location = path.join(directory, item.name);
         if (item.isDirectory()) {
           pending.push(location);
-        } else if (SQLITE_FILE.test(item.name)) {
+        } else if (PERSONAL_DATABASE.test(item.name)) {
           const file = await resolve(location, source, false);
-          if (!file || !SQLITE_FILE.test(file)) failedSources.add(source);
+          if (!file || !PERSONAL_DATABASE.test(file)) failedSources.add(source);
           else if (!files.has(file)) files.set(file, source);
         } else if (LEGACY_CONVERSATION_FILE.test(item.name)) {
           legacy.set(location, source);
@@ -2324,22 +2332,52 @@ async function discoverPersonalDatabases(home, failedSources) {
   }
   return { files, legacy, sidecars };
 }
-async function readPersonalAntigravity({ homeDir, now = Date.now(), emit }) {
+async function pendingLegacyArchive(runtime, file, database, now) {
+  const cutoff = Number(now) - PERSONAL_ARCHIVE_AGE;
+  const oldFile = (entry) => entry.isFile() && entry.size > 0 && entry.mtimeMs > 0 && entry.mtimeMs < cutoff;
+  if (!oldFile(await lstat(file)) || !oldFile(await lstat(database))) return false;
+  for (const suffix of ["-wal", "-journal"]) {
+    try {
+      const sidecar = await lstat(database + suffix);
+      if (!sidecar.isFile() || sidecar.size) return false;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  const sql = "SELECT NOT EXISTS(SELECT 1 FROM gen_metadata) AND NOT EXISTS(SELECT 1 FROM steps) AS empty;";
+  if (!runtime.DatabaseSync) return sqliteCliQuery(runtime, database, sql).trim() === "1";
+  const db = new runtime.DatabaseSync(database, { readOnly: true });
+  try {
+    db.exec(SQLITE_READ_PRAGMAS);
+    return db.prepare(sql).get().empty === 1;
+  } finally {
+    db.close();
+  }
+}
+async function readPersonalAntigravity({ homeDir, now = Date.now(), emit, onIssue }) {
   const failedSources = /* @__PURE__ */ new Set();
+  function fail(source, reason) {
+    failedSources.add(source);
+    onIssue?.(source, reason);
+  }
   let home;
   try {
     home = await realpath(homeDir);
   } catch (error) {
-    if (error.code !== "ENOENT") failedSources.add("home");
+    if (error.code !== "ENOENT") fail("home", "discovery");
     return { files: 0, failedSources: [...failedSources] };
   }
   const { files, legacy, sidecars } = await discoverPersonalDatabases(home, failedSources);
+  for (const source of failedSources) onIssue?.(source, "discovery");
   const calls = [];
   const verifiedFiles = /* @__PURE__ */ new Set();
   const verifiedConversations = /* @__PURE__ */ new Set();
+  const emptyDatabases = /* @__PURE__ */ new Map();
+  const measuredSources = /* @__PURE__ */ new Set();
+  const runtime = files.size ? await sqliteRuntime() : null;
+  let pendingArchives = 0;
   if (files.size) {
-    const runtime = await sqliteRuntime();
-    if (!runtime.mode) failedSources.add("sqlite");
+    if (!runtime.mode) fail("sqlite", "runtime");
     const query = runtime.DatabaseSync ? queryNative : queryCli;
     for (const [file, source] of files) {
       if (!runtime.mode) break;
@@ -2351,39 +2389,55 @@ async function readPersonalAntigravity({ homeDir, now = Date.now(), emit }) {
             const metadata = decodeUsageRow(row, true);
             if (metadata) (row.kind === 0 ? generations : steps).push(metadata);
           } catch {
-            failedSources.add(source);
+            fail(source, "invalidRow");
           }
         });
         if (!supported) {
-          if ((await lstat(file)).size > 0) failedSources.add(source);
+          if ((await lstat(file)).size > 0) fail(source, "unsupportedDatabase");
           continue;
         }
-        const conversation = path.basename(file).replace(SQLITE_FILE, "");
-        if (generations.length || steps.length) {
-          verifiedFiles.add(file.replace(SQLITE_FILE, ""));
+        const stem = personalStem(file);
+        const conversation = path.basename(stem);
+        const measured = callsFromRows(generations, steps, conversation, true);
+        if (measured.some((call) => call.startedAt && Date.parse(call.startedAt) <= now)) {
+          verifiedFiles.add(stem);
           verifiedConversations.add(conversation);
+          measuredSources.add(source);
+        } else if (source === "cli" && !generations.length && !steps.length && /\.db$/i.test(file)) {
+          emptyDatabases.set(stem, file);
         }
-        for (const call of callsFromRows(generations, steps, conversation, true)) {
-          calls.push({ ...call, file, source });
-        }
+        for (const call of measured) calls.push({ ...call, file, source });
       } catch {
-        failedSources.add(source);
+        fail(source, "databaseRead");
       }
     }
   }
   for (const [file, source] of legacy) {
-    const stem = file.replace(LEGACY_CONVERSATION_FILE, "");
+    const stem = personalStem(file.replace(LEGACY_CONVERSATION_FILE, ""));
     const name = path.basename(stem);
-    if (!verifiedFiles.has(stem) && !(/^[a-f0-9-]{36}$/i.test(name) && verifiedConversations.has(name))) failedSources.add(source);
+    if (verifiedFiles.has(stem) || CONVERSATION_ID.test(name) && verifiedConversations.has(name)) continue;
+    if (source === "cli" && /\.pb$/i.test(file) && CONVERSATION_ID.test(name) && measuredSources.has(source) && emptyDatabases.has(stem)) {
+      try {
+        if (await pendingLegacyArchive(runtime, file, emptyDatabases.get(stem), now)) {
+          pendingArchives++;
+          onIssue?.(source, "pendingArchive");
+          continue;
+        }
+      } catch {
+        fail(source, "archiveCheck");
+        continue;
+      }
+    }
+    fail(source, "unverifiedLegacy");
   }
   for (const [file, source] of sidecars) {
     const database = file.replace(/-wal$/i, "");
-    if (!files.has(database) && !await existingRealpath(database)) failedSources.add(source);
+    if (!files.has(database) && !await existingRealpath(database)) fail(source, "orphanWal");
   }
   for (const group of groupCalls(calls, true)) {
     const startedAt = group.time.startedAt;
     if (!startedAt) {
-      failedSources.add(group.time.source);
+      fail(group.time.source, "missingTime");
       continue;
     }
     if (Date.parse(startedAt) > now) continue;
@@ -2399,7 +2453,11 @@ async function readPersonalAntigravity({ homeDir, now = Date.now(), emit }) {
       reasoningTokens
     });
   }
-  return { files: files.size, failedSources: [...failedSources].sort() };
+  return {
+    files: files.size,
+    failedSources: [...failedSources].sort(),
+    ...pendingArchives ? { pendingArchives } : {}
+  };
 }
 function agyExecutable(homeDir) {
   const directories2 = [path.join(homeDir, ".local", "bin")];
@@ -5239,7 +5297,7 @@ var generated_pricing_catalog_default = {
 
 // src/token-usage-collector.mjs
 import { gzipSync } from "node:zlib";
-var VERSION = "0.5.0";
+var VERSION = "0.5.1";
 var PRICING_VERSION = generated_pricing_catalog_default.catalogVersion;
 var STATE_VERSION = 7;
 var PAIR_URL = "https://api.lexmet.com/api/token/v1/devices/pair";
@@ -6794,6 +6852,12 @@ var personalTools = new Set(personalReaders.flatMap(([, names]) => names));
 async function personalDailyUsage(homeDir, previous = /* @__PURE__ */ new Map(), now = Date.now()) {
   const buckets = /* @__PURE__ */ new Map();
   const failed = /* @__PURE__ */ new Set();
+  const antigravityIssues = {};
+  let pendingArchives = 0;
+  function onIssue(source, reason) {
+    const key = source + "." + reason;
+    antigravityIssues[key] = (antigravityIssues[key] || 0) + 1;
+  }
   let files = 0;
   for (const [read, sources] of personalReaders) {
     const emit = (row) => {
@@ -6816,6 +6880,7 @@ async function personalDailyUsage(homeDir, previous = /* @__PURE__ */ new Map(),
         reasoningTokens,
         inputTokens + outputTokens
       ].every((n) => Number.isSafeInteger(n) && n >= 0)) {
+        if (source === "Antigravity") onIssue("usage", "invalidCountersOrTime");
         failed.add(source);
         return;
       }
@@ -6839,10 +6904,12 @@ async function personalDailyUsage(homeDir, previous = /* @__PURE__ */ new Map(),
       );
     };
     try {
-      const result = await read({ homeDir, now, emit });
+      const result = await read({ homeDir, now, emit, ...read === readPersonalAntigravity ? { onIssue } : {} });
       files += result.files;
+      if (read === readPersonalAntigravity) pendingArchives = result.pendingArchives || 0;
       for (const name of result.failedSources) failed.add(sources.includes(name) ? name : sources[0]);
     } catch {
+      if (read === readPersonalAntigravity) onIssue("usage", "scanFailed");
       for (const source of sources) failed.add(source);
     }
   }
@@ -6852,7 +6919,13 @@ async function personalDailyUsage(homeDir, previous = /* @__PURE__ */ new Map(),
     const id = sessionStateKey(event2);
     events.set(id, mergeUsageSnapshots(events.get(id), event2));
   }
-  return { events: [...events.values()], files, failedSources: [...failed].sort() };
+  return {
+    events: [...events.values()],
+    files,
+    failedSources: [...failed].sort(),
+    ...pendingArchives ? { pendingArchives } : {},
+    ...Object.keys(antigravityIssues).length ? { antigravityIssues } : {}
+  };
 }
 async function scanUsage({ ignoreState = false, personal = false, binding = "" } = {}) {
   const previousState = ignoreState ? { files: {} } : await readJson(STATE_PATH, { files: {} });
@@ -6959,7 +7032,8 @@ async function scanUsage({ ignoreState = false, personal = false, binding = "" }
     dailyEvents.push(...extra.events);
     const tokens = {};
     for (const event2 of dailyEvents) tokens[event2.source] = (tokens[event2.source] || 0) + event2.totalTokens;
-    coverage = { files: extra.files, failedSources: extra.failedSources, tokens };
+    const { events: _events, ...diagnostics } = extra;
+    coverage = { ...diagnostics, tokens, historyComplete: !extra.pendingArchives && !extra.failedSources.length };
   }
   for (const [filePath, signature] of codexSignatures) {
     const current = await fileSignature(filePath);
@@ -7496,7 +7570,7 @@ async function runPairedUsage(args) {
     try {
       const binding = createHash3("sha256").update(config.deviceToken).digest("hex");
       scan = await scanUsage({ personal: config.personalSources === true, binding });
-      if (scan.coverage?.failedSources.length) console.warn("\u90E8\u5206\u4E2A\u4EBA\u6765\u6E90\u5F85\u8BFB\u53D6\uFF1A" + scan.coverage.failedSources.join("\u3001"));
+      printPersonalCoverage(scan.coverage);
       if (scan.needsReconcile) {
         const result = await reconcileEvents(config, scan.events);
         accepted = numberValue(result.accepted);
@@ -7536,9 +7610,15 @@ async function runPairedUsage(args) {
   if (usageError) process.exitCode = 1;
   else if ((pinned || args.includes("--verify-install")) && !ok) process.exitCode = 2;
 }
+function printPersonalCoverage(coverage) {
+  if (coverage?.failedSources?.length) console.warn("\u90E8\u5206\u4E2A\u4EBA\u6765\u6E90\u5F85\u8BFB\u53D6\uFF1A" + coverage.failedSources.join("\u3001"));
+  if (coverage?.pendingArchives) {
+    console.warn("Antigravity \u6709 " + coverage.pendingArchives + " \u4EFD\u65E7\u6863\u672A\u627E\u5230\u53EF\u9A8C\u8BC1\u7684\u8BA1\u91CF\u3002\u4FDD\u7559\u5DF2\u6709\u7EDF\u8BA1\uFF0C\u6BCF\u6B21\u540C\u6B65\u81EA\u52A8\u590D\u67E5\u3002");
+  }
+}
 async function previewRegularUsage(personal = false) {
   const scan = await scanUsage({ ignoreState: true, personal });
-  if (scan.coverage?.failedSources.length) console.warn("\u90E8\u5206\u4E2A\u4EBA\u6765\u6E90\u5F85\u8BFB\u53D6\uFF1A" + scan.coverage.failedSources.join("\u3001"));
+  printPersonalCoverage(scan.coverage);
   const totals = /* @__PURE__ */ new Map();
   let totalTokens = 0;
   let cachedInputTokens = 0;
@@ -7943,6 +8023,7 @@ async function status() {
   console.log(`\u8BBE\u5907\u914D\u5BF9\uFF1A${config?.deviceToken ? "\u5DF2\u914D\u5BF9" : "\u672A\u914D\u5BF9"}`);
   console.log(`\u540E\u53F0\u4EFB\u52A1\uFF1A${serviceStatus() ? "\u5DF2\u5B89\u88C5" : "\u672A\u5B89\u88C5"}`);
   console.log(`\u6700\u8FD1\u540C\u6B65\uFF1A${last?.completedAt || "\u5C1A\u672A\u540C\u6B65"}`);
+  if (config?.personalSources) printPersonalCoverage(last?.personal);
   printAntigravityScope(config);
   if (config?.antigravity === true) {
     if (last?.antigravity?.state) printAntigravityStatus(last.antigravity);
