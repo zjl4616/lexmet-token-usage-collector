@@ -18,7 +18,9 @@ import path3 from "node:path";
 import { createHash as createHash3, randomUUID } from "node:crypto";
 import { execFileSync as execFileSync2, spawnSync as spawnSync2 } from "node:child_process";
 import { createInterface } from "node:readline/promises";
+import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
+import zlib from "node:zlib";
 
 // ../../node_modules/.pnpm/@streamparser+json@0.0.22/node_modules/@streamparser/json/dist/mjs/utils/utf-8.js
 var charset;
@@ -4203,7 +4205,8 @@ function runQuotaProbe(agy, cwd, isolated = false) {
 }
 
 // src/token-usage-collector.mjs
-var VERSION = "0.4.8";
+import { gzipSync } from "node:zlib";
+var VERSION = "0.4.9";
 var PRICING_VERSION = generated_pricing_catalog_default.catalogVersion;
 var STATE_VERSION = 7;
 var PAIR_URL = "https://api.lexmet.com/api/token/v1/devices/pair";
@@ -4250,6 +4253,8 @@ var MAX_JSONL_RECORD_BYTES = 8 * 1024 * 1024;
 var MAX_JSON_DEPTH = 64;
 var MAX_JSON_STRING_LENGTH = 1024 * 1024;
 var MAX_PROJECTED_STRING_LENGTH = 512;
+var CODEX_LOG_SUFFIX = /\.jsonl(?:\.zst)?$/;
+var CODEX_COMPRESSED_SUFFIX = ".jsonl.zst";
 var CODEX_PROJECTION_PATHS = [
   "$.timestamp",
   "$.type",
@@ -4422,12 +4427,89 @@ function hasNonWhitespace(buffer) {
   }
   return false;
 }
+async function* zstdFrameChunks(input) {
+  const source = input[Symbol.asyncIterator]();
+  let pending = Buffer.alloc(0);
+  async function refill() {
+    if (pending.length > 0) return true;
+    const { value, done } = await source.next();
+    if (done) return false;
+    pending = value;
+    return true;
+  }
+  function take(length) {
+    const part = pending.subarray(0, length);
+    pending = pending.subarray(part.length);
+    return part;
+  }
+  async function header(length, allowEof = false) {
+    if (length <= pending.length) return take(length);
+    const bytes = Buffer.alloc(length);
+    let offset = 0;
+    while (offset < length) {
+      if (!await refill()) {
+        if (allowEof && offset === 0) return null;
+        throw new Error("\u538B\u7F29\u5E27\u4E0D\u5B8C\u6574");
+      }
+      offset += take(length - offset).copy(bytes, offset);
+    }
+    return bytes;
+  }
+  async function* payload(length) {
+    while (length > 0) {
+      if (!await refill()) throw new Error("\u538B\u7F29\u5E27\u4E0D\u5B8C\u6574");
+      const part = take(length);
+      yield part;
+      length -= part.length;
+    }
+  }
+  let sawFrame = false;
+  for (let magic = await header(4, true); magic; magic = await header(4, true)) {
+    const magicNumber = magic.readUInt32LE();
+    if ((magicNumber & 4294967280) === 407710288) {
+      const size = await header(4);
+      yield magic;
+      yield size;
+      yield* payload(size.readUInt32LE());
+      continue;
+    }
+    if (magicNumber !== 4247762216) throw new Error("\u538B\u7F29\u5E27\u5934\u65E0\u6548");
+    sawFrame = true;
+    const descriptor = await header(1);
+    const singleSegment = Boolean(descriptor[0] & 32);
+    const hasChecksum = Boolean(descriptor[0] & 4);
+    const dictionarySize = [0, 1, 2, 4][descriptor[0] & 3];
+    const sizeFlag = descriptor[0] >>> 6;
+    const contentSize = sizeFlag === 0 ? Number(singleSegment) : 1 << sizeFlag;
+    yield magic;
+    yield descriptor;
+    yield await header(Number(!singleSegment) + dictionarySize + contentSize);
+    let lastBlock;
+    do {
+      const blockHeader = await header(3);
+      const block = blockHeader.readUIntLE(0, 3);
+      const blockType = block >>> 1 & 3;
+      if (blockType === 3) throw new Error("\u538B\u7F29\u5757\u5934\u65E0\u6548");
+      lastBlock = Boolean(block & 1);
+      yield blockHeader;
+      yield* payload(blockType === 1 ? 1 : block >>> 3);
+    } while (!lastBlock);
+    if (hasChecksum) yield await header(4);
+  }
+  if (!sawFrame) throw new Error("\u6CA1\u6709\u627E\u5230\u538B\u7F29\u5E27");
+}
+function requireZstdSupport() {
+  if (typeof zlib.createZstdDecompress !== "function") {
+    throw new Error(`\u5F53\u524D Node.js ${process.version} \u4E0D\u652F\u6301\u8BFB\u53D6 Codex .jsonl.zst \u65E5\u5FD7\uFF0C\u8BF7\u5347\u7EA7 Node.js`);
+  }
+}
 async function readProjectedJsonLines(filePath, paths, visitor) {
-  const input = createReadStream(filePath);
+  const compressed = filePath.endsWith(CODEX_COMPRESSED_SUFFIX);
   let parser = null;
   let projection = null;
   let recordBytes = 0;
   let recordInvalid = false;
+  let recordLimitExceeded = false;
   let depth = 0;
   function beginRecord() {
     projection = /* @__PURE__ */ Object.create(null);
@@ -4442,11 +4524,13 @@ async function readProjectedJsonLines(filePath, paths, visitor) {
       if (token === tokenType_default.LEFT_BRACE || token === tokenType_default.LEFT_BRACKET) {
         depth += 1;
         if (depth > MAX_JSON_DEPTH) {
+          recordLimitExceeded = true;
           throw new Error("JSON \u8BB0\u5F55\u5D4C\u5957\u8FC7\u6DF1");
         }
       } else if (token === tokenType_default.RIGHT_BRACE || token === tokenType_default.RIGHT_BRACKET) {
         depth = Math.max(0, depth - 1);
       } else if (token === tokenType_default.STRING && typeof value === "string" && value.length > MAX_JSON_STRING_LENGTH) {
+        recordLimitExceeded = true;
         throw new Error("JSON \u5B57\u7B26\u4E32\u8D85\u8FC7\u5B89\u5168\u4E0A\u9650");
       }
     };
@@ -4464,25 +4548,35 @@ async function readProjectedJsonLines(filePath, paths, visitor) {
   async function finishRecord() {
     if (parser && !recordInvalid) {
       try {
-        if (!parser.isEnded) {
-          parser.end();
-        }
-        await visitor(projection);
+        if (!parser.isEnded) parser.end();
       } catch {
+        recordInvalid = true;
       }
     }
+    if (recordInvalid && compressed) {
+      const type = projection?.type;
+      const subtype = projection?.["payload.type"];
+      const canSkipOversizedContent = recordLimitExceeded && typeof type === "string" && type !== "session_meta" && type !== "turn_context" && (type !== "event_msg" || typeof subtype === "string" && !["token_count", "task_started", "turn_started"].includes(subtype));
+      if (!canSkipOversizedContent) {
+        const recordKind = ["session_meta", "turn_context", "event_msg"].includes(type) ? type : "\u672A\u77E5\u7C7B\u578B";
+        throw new Error(recordLimitExceeded ? `JSONL ${recordKind} \u8BB0\u5F55\u8D85\u8FC7\u5B89\u5168\u8BFB\u53D6\u4E0A\u9650` : "JSONL \u8BB0\u5F55\u4E0D\u5B8C\u6574");
+      }
+      await visitor({ type, timestamp: projection.timestamp });
+    }
+    if (parser && !recordInvalid) await visitor(projection);
     parser = null;
     projection = null;
     recordBytes = 0;
     recordInvalid = false;
+    recordLimitExceeded = false;
     depth = 0;
   }
   function feed(segment) {
     recordBytes += segment.length;
     if (recordBytes > MAX_JSONL_RECORD_BYTES) {
+      recordLimitExceeded = true;
       recordInvalid = true;
       parser = null;
-      projection = null;
       return;
     }
     if (recordInvalid || segment.length === 0) return;
@@ -4501,23 +4595,34 @@ async function readProjectedJsonLines(filePath, paths, visitor) {
     } catch {
       recordInvalid = true;
       parser = null;
-      projection = null;
     }
   }
-  for await (const chunk of input) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    let offset = 0;
-    for (let index = 0; index < buffer.length; index += 1) {
-      if (buffer[index] !== 10) continue;
-      feed(buffer.subarray(offset, index));
-      await finishRecord();
-      offset = index + 1;
+  async function readRecords(input) {
+    for await (const chunk of input) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      let offset = 0;
+      for (let index = 0; index < buffer.length; index += 1) {
+        if (buffer[index] !== 10) continue;
+        feed(buffer.subarray(offset, index));
+        await finishRecord();
+        offset = index + 1;
+      }
+      if (offset < buffer.length) {
+        feed(buffer.subarray(offset));
+      }
     }
-    if (offset < buffer.length) {
-      feed(buffer.subarray(offset));
-    }
+    await finishRecord();
   }
-  await finishRecord();
+  if (!compressed) {
+    await readRecords(createReadStream(filePath));
+    return;
+  }
+  requireZstdSupport();
+  try {
+    await pipeline(createReadStream(filePath), zstdFrameChunks, zlib.createZstdDecompress(), readRecords);
+  } catch (error) {
+    throw new Error(`\u65E0\u6CD5\u5B8C\u6574\u8BFB\u53D6 Codex .jsonl.zst \u65E5\u5FD7\uFF08${error.code || error.message}\uFF09`, { cause: error });
+  }
 }
 function projectedUsage(record, prefix, fieldNames) {
   const usage = {};
@@ -4532,7 +4637,7 @@ function projectedUsage(record, prefix, fieldNames) {
   return found ? usage : null;
 }
 async function parseCodexFile(filePath) {
-  let sessionId = path3.basename(filePath, ".jsonl");
+  let sessionId = path3.basename(filePath).replace(CODEX_LOG_SUFFIX, "");
   let startedAt = null;
   let endedAt = null;
   let model = "unknown";
@@ -5089,7 +5194,7 @@ function finalizeDailyEvents(buckets) {
   );
 }
 async function readCodexUsagePoints(filePath) {
-  let sessionId = path3.basename(filePath, ".jsonl");
+  let sessionId = path3.basename(filePath).replace(CODEX_LOG_SUFFIX, "");
   let model = "unknown";
   let modelProvider = "";
   let forkedFromId = null;
@@ -5383,19 +5488,14 @@ async function buildDailyUsageEvents({
   hermesDatabaseFiles = []
 } = {}) {
   const buckets = /* @__PURE__ */ new Map();
-  const codexCandidates = /* @__PURE__ */ new Map();
+  const codexSessions = /* @__PURE__ */ new Map();
   for (const filePath of codexFiles) {
     const rollout = await readCodexUsagePoints(filePath);
-    const candidates = codexCandidates.get(rollout.sessionId) || [];
-    candidates.push(rollout);
-    codexCandidates.set(rollout.sessionId, candidates);
-  }
-  const codexSessions = /* @__PURE__ */ new Map();
-  for (const [sessionId, candidates] of codexCandidates) {
-    const winner = candidates.sort(
-      (left, right) => right.parsedRecordCount - left.parsedRecordCount || right.rawTokenCount - left.rawTokenCount || right.points.length - left.points.length
-    )[0];
-    codexSessions.set(sessionId, winner);
+    const previous = codexSessions.get(rollout.sessionId);
+    const completeness = previous && (rollout.parsedRecordCount - previous.parsedRecordCount || rollout.rawTokenCount - previous.rawTokenCount || rollout.points.length - previous.points.length);
+    if (!previous || completeness > 0) {
+      codexSessions.set(rollout.sessionId, rollout);
+    }
   }
   for (const [sessionId, rollout] of codexSessions) {
     const boundary = codexReplayBoundary(rollout, codexSessions);
@@ -5465,40 +5565,17 @@ ${point.messageId}`;
     (left, right) => left.startedAt.localeCompare(right.startedAt) || left.eventId.localeCompare(right.eventId)
   );
 }
-async function listFiles(root, suffix) {
-  if (!existsSync(root)) return [];
-  const result = [];
-  const pending = [root];
-  while (pending.length > 0) {
-    const current = pending.pop();
-    let entries = [];
-    try {
-      entries = await readdir2(current, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      const fullPath = path3.join(current, entry.name);
-      if (entry.isDirectory()) {
-        pending.push(fullPath);
-      } else if (entry.isFile() && entry.name.endsWith(suffix)) {
-        result.push(fullPath);
-      }
-    }
-  }
-  return result;
-}
 async function listFilesMatching(root, predicate) {
-  if (!existsSync(root)) return [];
   const result = [];
   const pending = [root];
   while (pending.length > 0) {
     const current = pending.pop();
-    let entries = [];
+    let entries;
     try {
       entries = await readdir2(current, { withFileTypes: true });
-    } catch {
-      continue;
+    } catch (error) {
+      if (current === root && error.code === "ENOENT") continue;
+      throw new Error(`\u65E0\u6CD5\u5B8C\u6574\u626B\u63CF\u65E5\u5FD7\u76EE\u5F55\uFF08${error.code || "\u8BFB\u53D6\u5931\u8D25"}\uFF09`, { cause: error });
     }
     for (const entry of entries) {
       const fullPath = path3.join(current, entry.name);
@@ -5703,19 +5780,19 @@ async function scanUsage({ ignoreState = false } = {}) {
       id: "codex",
       kind: "codex",
       root: path3.join(HOME_DIR, ".codex", "sessions"),
-      suffix: ".jsonl"
+      matches: (name) => CODEX_LOG_SUFFIX.test(name)
     },
     {
       id: "codex-archived",
       kind: "codex",
       root: path3.join(HOME_DIR, ".codex", "archived_sessions"),
-      suffix: ".jsonl"
+      matches: (name) => CODEX_LOG_SUFFIX.test(name)
     },
     {
       id: "claude",
       kind: "claude",
       root: path3.join(HOME_DIR, ".claude", "projects"),
-      suffix: ".jsonl"
+      matches: (name) => name.endsWith(".jsonl")
     },
     {
       id: "hermes-log",
@@ -5731,11 +5808,17 @@ async function scanUsage({ ignoreState = false } = {}) {
     }
   ];
   let filesChanged = mustRebuild;
+  let codexCompressedFiles = 0;
+  const codexSignatures = /* @__PURE__ */ new Map();
   for (const source of sources) {
-    source.files ||= await listFiles(source.root, source.suffix);
+    source.files ||= await listFilesMatching(source.root, source.matches);
     logFiles += source.files.length;
     for (const filePath of source.files) {
       const signature = await fileSignature(filePath);
+      if (source.kind === "codex") {
+        codexSignatures.set(filePath, signature);
+        if (filePath.endsWith(CODEX_COMPRESSED_SUFFIX)) codexCompressedFiles += 1;
+      }
       const stateKey = stateFileKey(source.id, source.root, filePath);
       nextFiles[stateKey] = signature;
       if (previousState.files?.[stateKey] !== signature) {
@@ -5743,10 +5826,13 @@ async function scanUsage({ ignoreState = false } = {}) {
       }
     }
   }
-  if (Object.keys(previousState.files || {}).some(
-    (stateKey) => !Object.hasOwn(nextFiles, stateKey)
-  )) {
+  const previousFileKeys = Object.keys(previousState.files || {});
+  if (previousFileKeys.some((stateKey) => !Object.hasOwn(nextFiles, stateKey))) {
     filesChanged = true;
+  }
+  if (codexCompressedFiles > 0) requireZstdSupport();
+  if (!codexSignatures.size && previousFileKeys.some((key) => /^codex(?:-archived)?:/.test(key))) {
+    throw new Error("\u672C\u6B21\u672A\u627E\u5230\u4E0A\u6B21\u540C\u6B65\u7684 Codex \u65E5\u5FD7\uFF0C\u6682\u7F13\u5B8C\u6574\u6821\u6B63");
   }
   if (!filesChanged) {
     return {
@@ -5755,15 +5841,22 @@ async function scanUsage({ ignoreState = false } = {}) {
       nextFiles,
       sessions: Object.fromEntries(sessions),
       logFiles,
-      parsedFiles
+      parsedFiles,
+      codexCompressedFiles
     };
   }
   const dailyEvents = await buildDailyUsageEvents({
-    codexFiles: sources.filter((source) => source.kind === "codex").flatMap((source) => source.files),
+    codexFiles: [...codexSignatures.keys()],
     claudeFiles: sources.filter((source) => source.kind === "claude").flatMap((source) => source.files),
     hermesLogFiles,
     hermesDatabaseFiles
   });
+  for (const [filePath, signature] of codexSignatures) {
+    const current = await fileSignature(filePath);
+    if (current !== signature && (filePath.endsWith(CODEX_COMPRESSED_SUFFIX) || Number(current.split(":")[0]) <= Number(signature.split(":")[0]))) {
+      throw new Error("\u626B\u63CF\u671F\u95F4 Codex \u65E5\u5FD7\u53D1\u751F\u53D8\u5316\uFF0C\u6682\u7F13\u5B8C\u6574\u6821\u6B63");
+    }
+  }
   parsedFiles = logFiles;
   const nextSessions = /* @__PURE__ */ new Map();
   for (const event of dailyEvents) {
@@ -5780,7 +5873,8 @@ async function scanUsage({ ignoreState = false } = {}) {
     nextFiles,
     sessions: Object.fromEntries(nextSessions),
     logFiles,
-    parsedFiles
+    parsedFiles,
+    codexCompressedFiles
   };
 }
 function optionValue(args, name, fallback = "") {
@@ -5958,11 +6052,13 @@ async function reconcileEvents(config, events) {
     manifest: {
       schemaVersion: 1,
       eventCount: events.length,
+      verifyReadback: true,
+      retainHistory: true,
       sha256: manifestHash,
       collectorVersion: VERSION,
       pricingVersion: PRICING_VERSION
     },
-    events
+    ...Buffer.byteLength(serializedEvents) > 850 * 1024 ? { eventsGzip: gzipSync(serializedEvents).toString("base64") } : { events }
   });
   if (Buffer.byteLength(requestBody) > 900 * 1024) {
     throw new Error(
@@ -5984,6 +6080,9 @@ async function reconcileEvents(config, events) {
       attempts: 1
     }
   );
+  if (data.accepted !== events.length || data.manifestHash !== manifestHash || data.verifiedTokens !== events.reduce((sum, e) => sum + e.totalTokens, 0)) {
+    throw new Error("\u4E2A\u4EBA\u7528\u91CF\u56DE\u6267\u4E0E\u672C\u673A\u4E0D\u4E00\u81F4\uFF0C\u5DF2\u4FDD\u7559\u4E0A\u6B21\u8FDB\u5EA6");
+  }
   console.log(
     `\u6743\u5A01\u6821\u6B63\u5B8C\u6210\uFF1A\u4FDD\u7559 ${numberValue(data.accepted)} \u6761\uFF0C\u6E05\u7406 ${numberValue(data.deleted)} \u6761\u65E7\u8BB0\u5F55\uFF0C\u91CD\u5EFA ${numberValue(data.affectedDates)} \u5929`
   );
@@ -6339,6 +6438,9 @@ async function previewRegularUsage() {
   console.log(
     `\u626B\u63CF ${scan.logFiles} \u4E2A\u65E5\u5FD7\u5206\u5377\uFF0C\u751F\u6210 ${scan.events.length} \u6761\u53BB\u91CD\u65E5\u8BB0\u5F55`
   );
+  if (scan.codexCompressedFiles > 0) {
+    console.log(`\u5176\u4E2D Codex \u538B\u7F29\u5206\u5377\uFF1A${scan.codexCompressedFiles}`);
+  }
   console.log(`\u603B Token\uFF08\u65E5\u8BB0\u5F55\u7D2F\u8BA1\uFF09\uFF1A${totalTokens.toLocaleString("zh-CN")}`);
   console.log(`\u5176\u4E2D\u7F13\u5B58\u8F93\u5165\uFF1A${cachedInputTokens.toLocaleString("zh-CN")}`);
   console.log(
@@ -6721,12 +6823,13 @@ async function status() {
   console.log(`\u6570\u636E\u76EE\u5F55\uFF1A${DATA_DIR}`);
 }
 async function doctor() {
-  const codexPath = path3.join(HOME_DIR, ".codex", "sessions");
+  const codexRoots = ["sessions", "archived_sessions"].map((name) => path3.join(HOME_DIR, ".codex", name));
   const claudePath = path3.join(HOME_DIR, ".claude", "projects");
   const hermesPath = path3.join(HOME_DIR, ".hermes", "logs");
   console.log(`Node.js\uFF1A${process.version}`);
   console.log(`\u7CFB\u7EDF\uFF1A${platform()}-${arch()}`);
-  console.log(`Codex \u65E5\u5FD7\uFF1A${existsSync(codexPath) ? "\u5DF2\u53D1\u73B0" : "\u672A\u53D1\u73B0"}`);
+  console.log(`Codex \u65E5\u5FD7\uFF1A${codexRoots.some(existsSync) ? "\u5DF2\u53D1\u73B0" : "\u672A\u53D1\u73B0"}`);
+  console.log(`Codex .jsonl.zst\uFF1A${typeof zlib.createZstdDecompress === "function" ? "\u652F\u6301" : "\u8BF7\u5347\u7EA7 Node.js"}`);
   console.log(`Claude Code \u65E5\u5FD7\uFF1A${existsSync(claudePath) ? "\u5DF2\u53D1\u73B0" : "\u672A\u53D1\u73B0"}`);
   console.log(`Hermes \u65E5\u5FD7\uFF1A${existsSync(hermesPath) ? "\u5DF2\u53D1\u73B0" : "\u672A\u53D1\u73B0"}`);
   const config = await readJson(CONFIG_PATH, {});

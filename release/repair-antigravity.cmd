@@ -17,7 +17,7 @@ if not defined LEXMET_BOOT goto missingnode
 set "LEXMET_STAGE=%LEXMET_APP%\repair-%RANDOM%-%RANDOM%"
 mkdir "%LEXMET_STAGE%" || goto failed
 set "LEXMET_NEW=%LEXMET_STAGE%\token-usage-collector.mjs"
-set "LEXMET_HASH=6f938370c15ddeea16155281f386d4a46a64cf125ada00c417a6efd036f848e3"
+set "LEXMET_HASH=6b5fdd52e1a0516c75d4eb3d9b29c33ff38ecd73f9280128d38b1eba3dc877a4"
 echo Downloading the official LexMet collector...
 echo Signed updates default to on. To disable, run token-usage.cmd auto-update off in the app folder.
 curl.exe -q --fail --silent --show-error --proto "=https" --connect-timeout 20 --max-time 120 --output "%LEXMET_NEW%" "https://www.lexmet.com/collector/token-usage-collector.mjs"

@@ -326,7 +326,7 @@ globalThis.fetch = async (url, request) => {
   if (url.endsWith("/devices/heartbeat")) return Response.json({ok:true,data:{}});
   if (url.endsWith("/usage-events/reconcile")) {
     if (process.env.AGY_FAIL_RECONCILE) return Response.json({ok:false},{status:503});
-    return Response.json({ok:true,data:{accepted:0}});
+    return Response.json({ok:true,data:{accepted:body.events.length,manifestHash:body.manifest.sha256,verifiedTokens:body.events.reduce((n,e)=>n+e.totalTokens,0)}});
   }
   throw new Error("Unexpected URL in fixture request");
 };
@@ -384,7 +384,7 @@ test("opt-in is paired locally and coverage is sent only after all upload acknow
   const disabled = await requestLog(home);
   assert.equal(disabled.some(({ url }) => url.endsWith("/antigravity/events")), false);
   const disabledHeartbeat = disabled.find(({ url }) => url.endsWith("/heartbeat")).body;
-  assert.equal(disabledHeartbeat.collectorVersion, "0.4.8");
+  assert.equal(disabledHeartbeat.collectorVersion, "0.4.9");
   assert.equal(disabledHeartbeat.antigravityStatus.state, "disabled");
   assert.equal(disabledHeartbeat.antigravityScannedAt, undefined);
 

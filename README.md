@@ -1,6 +1,6 @@
 # LexMet Token Usage Collector
 
-词元用量（LexMet）本地采集器的公开审计源码。当前版本为 `0.4.8`，支持 Windows、macOS 和 Linux，读取 Codex、Claude Code、Hermes 及（启用时）Antigravity 的本地结构化 Token 计数，并每 1 小时向词元用量服务同步一次。
+词元用量（LexMet）本地采集器的公开审计源码。当前版本为 `0.4.9`，支持 Windows、macOS 和 Linux，读取 Codex、Claude Code、Hermes 及（启用时）Antigravity 的本地结构化 Token 计数，并每 1 小时向词元用量服务同步一次。
 
 正式网站：<https://www.lexmet.com/>
 
@@ -88,3 +88,9 @@ npm run verify:release
 ## 许可证
 
 本仓库用于公开安全和隐私审计，不代表开放商用授权。详见 [LICENSE](LICENSE) 和 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+### 0.4.9 个人统计校正
+
+支持 Codex 活跃及归档目录的 .jsonl.zst。读取压缩日志需支持 Zstandard 的 Node.js（建议 Node 24 或更新版本）。解压异常、目录未成功读取或清单校验失败时保留上一次同步进度。普通同步按需使用 gzip 传输，检查服务端返回的清单摘要、条数与 Token 总量。历史文件轮转后仍保留已经入库的记录。
+
+家庭额度继续按用户授权的 Antigravity 来源独立核算。公开采集器不读取 Vibe 账号、配置或凭据。

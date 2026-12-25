@@ -17,7 +17,9 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
+import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
+import zlib from "node:zlib";
 import { JSONParser, TokenType } from "@streamparser/json";
 import { checkForUpdate, setUpdateEnabled, updateEnabled } from "./auto-update.mjs";
 import pricingCatalog from "./generated-pricing-catalog.mjs";
@@ -35,7 +37,8 @@ import {
   verifyCombinedLogin,
 } from "./antigravity.mjs";
 
-const VERSION = "0.4.8";
+import { gzipSync } from "node:zlib";
+const VERSION = "0.4.9";
 export const PRICING_VERSION = pricingCatalog.catalogVersion;
 const STATE_VERSION = 7;
 const PAIR_URL =
@@ -78,6 +81,8 @@ const MAX_JSONL_RECORD_BYTES = 8 * 1024 * 1024;
 const MAX_JSON_DEPTH = 64;
 const MAX_JSON_STRING_LENGTH = 1024 * 1024;
 const MAX_PROJECTED_STRING_LENGTH = 512;
+const CODEX_LOG_SUFFIX = /\.jsonl(?:\.zst)?$/;
+const CODEX_COMPRESSED_SUFFIX = ".jsonl.zst";
 const CODEX_PROJECTION_PATHS = [
   "$.timestamp",
   "$.type",
@@ -319,12 +324,100 @@ function hasNonWhitespace(buffer) {
   return false;
 }
 
+// Node's streaming decoder can finish early at EOF and consume only the first
+// frame in a write. Check the framing and keep each write within one frame.
+async function* zstdFrameChunks(input) {
+  const source = input[Symbol.asyncIterator]();
+  let pending = Buffer.alloc(0);
+
+  async function refill() {
+    if (pending.length > 0) return true;
+    const { value, done } = await source.next();
+    if (done) return false;
+    pending = value;
+    return true;
+  }
+
+  function take(length) {
+    const part = pending.subarray(0, length);
+    pending = pending.subarray(part.length);
+    return part;
+  }
+
+  async function header(length, allowEof = false) {
+    if (length <= pending.length) return take(length);
+    const bytes = Buffer.alloc(length);
+    let offset = 0;
+    while (offset < length) {
+      if (!(await refill())) {
+        if (allowEof && offset === 0) return null;
+        throw new Error("压缩帧不完整");
+      }
+      offset += take(length - offset).copy(bytes, offset);
+    }
+    return bytes;
+  }
+
+  async function* payload(length) {
+    while (length > 0) {
+      if (!(await refill())) throw new Error("压缩帧不完整");
+      const part = take(length);
+      yield part;
+      length -= part.length;
+    }
+  }
+
+  let sawFrame = false;
+  for (let magic = await header(4, true); magic; magic = await header(4, true)) {
+    const magicNumber = magic.readUInt32LE();
+    if ((magicNumber & 0xfffffff0) === 0x184d2a50) {
+      // Skippable frames contain application metadata, without JSONL output.
+      const size = await header(4);
+      yield magic;
+      yield size;
+      yield* payload(size.readUInt32LE());
+      continue;
+    }
+    if (magicNumber !== 0xfd2fb528) throw new Error("压缩帧头无效");
+    sawFrame = true;
+    const descriptor = await header(1);
+    const singleSegment = Boolean(descriptor[0] & 0x20);
+    const hasChecksum = Boolean(descriptor[0] & 0x04);
+    const dictionarySize = [0, 1, 2, 4][descriptor[0] & 0x03];
+    const sizeFlag = descriptor[0] >>> 6;
+    const contentSize = sizeFlag === 0 ? Number(singleSegment) : 1 << sizeFlag;
+    yield magic;
+    yield descriptor;
+    yield await header(Number(!singleSegment) + dictionarySize + contentSize);
+
+    let lastBlock;
+    do {
+      const blockHeader = await header(3);
+      const block = blockHeader.readUIntLE(0, 3);
+      const blockType = (block >>> 1) & 3;
+      if (blockType === 3) throw new Error("压缩块头无效");
+      lastBlock = Boolean(block & 1);
+      yield blockHeader;
+      yield* payload(blockType === 1 ? 1 : block >>> 3);
+    } while (!lastBlock);
+    if (hasChecksum) yield await header(4);
+  }
+  if (!sawFrame) throw new Error("没有找到压缩帧");
+}
+
+function requireZstdSupport() {
+  if (typeof zlib.createZstdDecompress !== "function") {
+    throw new Error(`当前 Node.js ${process.version} 不支持读取 Codex .jsonl.zst 日志，请升级 Node.js`);
+  }
+}
+
 export async function readProjectedJsonLines(filePath, paths, visitor) {
-  const input = createReadStream(filePath);
+  const compressed = filePath.endsWith(CODEX_COMPRESSED_SUFFIX);
   let parser = null;
   let projection = null;
   let recordBytes = 0;
   let recordInvalid = false;
+  let recordLimitExceeded = false;
   let depth = 0;
 
   function beginRecord() {
@@ -340,6 +433,7 @@ export async function readProjectedJsonLines(filePath, paths, visitor) {
       if (token === TokenType.LEFT_BRACE || token === TokenType.LEFT_BRACKET) {
         depth += 1;
         if (depth > MAX_JSON_DEPTH) {
+          recordLimitExceeded = true;
           throw new Error("JSON 记录嵌套过深");
         }
       } else if (
@@ -352,6 +446,7 @@ export async function readProjectedJsonLines(filePath, paths, visitor) {
         typeof value === "string" &&
         value.length > MAX_JSON_STRING_LENGTH
       ) {
+        recordLimitExceeded = true;
         throw new Error("JSON 字符串超过安全上限");
       }
     };
@@ -378,27 +473,40 @@ export async function readProjectedJsonLines(filePath, paths, visitor) {
   async function finishRecord() {
     if (parser && !recordInvalid) {
       try {
-        if (!parser.isEnded) {
-          parser.end();
-        }
-        await visitor(projection);
+        if (!parser.isEnded) parser.end();
       } catch {
-        // A partially written final line is expected while an AI tool is running.
+        recordInvalid = true;
       }
     }
+    if (recordInvalid && compressed) {
+      const type = projection?.type;
+      const subtype = projection?.["payload.type"];
+      const canSkipOversizedContent = recordLimitExceeded &&
+        typeof type === "string" && type !== "session_meta" && type !== "turn_context" &&
+        (type !== "event_msg" || (typeof subtype === "string" &&
+          !["token_count", "task_started", "turn_started"].includes(subtype)));
+      if (!canSkipOversizedContent) {
+        const recordKind = ["session_meta", "turn_context", "event_msg"].includes(type) ? type : "未知类型";
+        throw new Error(recordLimitExceeded ? `JSONL ${recordKind} 记录超过安全读取上限` : "JSONL 记录不完整");
+      }
+      // Keep only the timestamp and kind for replay ordering.
+      await visitor({ type, timestamp: projection.timestamp });
+    }
+    if (parser && !recordInvalid) await visitor(projection);
     parser = null;
     projection = null;
     recordBytes = 0;
     recordInvalid = false;
+    recordLimitExceeded = false;
     depth = 0;
   }
 
   function feed(segment) {
     recordBytes += segment.length;
     if (recordBytes > MAX_JSONL_RECORD_BYTES) {
+      recordLimitExceeded = true;
       recordInvalid = true;
       parser = null;
-      projection = null;
       return;
     }
     if (recordInvalid || segment.length === 0) return;
@@ -417,24 +525,36 @@ export async function readProjectedJsonLines(filePath, paths, visitor) {
     } catch {
       recordInvalid = true;
       parser = null;
-      projection = null;
     }
   }
 
-  for await (const chunk of input) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    let offset = 0;
-    for (let index = 0; index < buffer.length; index += 1) {
-      if (buffer[index] !== 0x0a) continue;
-      feed(buffer.subarray(offset, index));
-      await finishRecord();
-      offset = index + 1;
+  async function readRecords(input) {
+    for await (const chunk of input) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      let offset = 0;
+      for (let index = 0; index < buffer.length; index += 1) {
+        if (buffer[index] !== 0x0a) continue;
+        feed(buffer.subarray(offset, index));
+        await finishRecord();
+        offset = index + 1;
+      }
+      if (offset < buffer.length) {
+        feed(buffer.subarray(offset));
+      }
     }
-    if (offset < buffer.length) {
-      feed(buffer.subarray(offset));
-    }
+    await finishRecord();
   }
-  await finishRecord();
+
+  if (!compressed) {
+    await readRecords(createReadStream(filePath));
+    return;
+  }
+  requireZstdSupport();
+  try {
+    await pipeline(createReadStream(filePath), zstdFrameChunks, zlib.createZstdDecompress(), readRecords);
+  } catch (error) {
+    throw new Error(`无法完整读取 Codex .jsonl.zst 日志（${error.code || error.message}）`, { cause: error });
+  }
 }
 
 function projectedUsage(record, prefix, fieldNames) {
@@ -451,7 +571,7 @@ function projectedUsage(record, prefix, fieldNames) {
 }
 
 export async function parseCodexFile(filePath) {
-  let sessionId = path.basename(filePath, ".jsonl");
+  let sessionId = path.basename(filePath).replace(CODEX_LOG_SUFFIX, "");
   let startedAt = null;
   let endedAt = null;
   let model = "unknown";
@@ -1069,7 +1189,7 @@ function finalizeDailyEvents(buckets) {
 }
 
 async function readCodexUsagePoints(filePath) {
-  let sessionId = path.basename(filePath, ".jsonl");
+  let sessionId = path.basename(filePath).replace(CODEX_LOG_SUFFIX, "");
   let model = "unknown";
   let modelProvider = "";
   let forkedFromId = null;
@@ -1443,23 +1563,18 @@ export async function buildDailyUsageEvents({
   hermesDatabaseFiles = [],
 } = {}) {
   const buckets = new Map();
-  const codexCandidates = new Map();
+  const codexSessions = new Map();
   for (const filePath of codexFiles) {
     const rollout = await readCodexUsagePoints(filePath);
-    const candidates = codexCandidates.get(rollout.sessionId) || [];
-    candidates.push(rollout);
-    codexCandidates.set(rollout.sessionId, candidates);
-  }
-
-  const codexSessions = new Map();
-  for (const [sessionId, candidates] of codexCandidates) {
-    const winner = candidates.sort(
-      (left, right) =>
-        right.parsedRecordCount - left.parsedRecordCount ||
-        right.rawTokenCount - left.rawTokenCount ||
-        right.points.length - left.points.length,
-    )[0];
-    codexSessions.set(sessionId, winner);
+    const previous = codexSessions.get(rollout.sessionId);
+    const completeness = previous && (
+      rollout.parsedRecordCount - previous.parsedRecordCount ||
+      rollout.rawTokenCount - previous.rawTokenCount ||
+      rollout.points.length - previous.points.length
+    );
+    if (!previous || completeness > 0) {
+      codexSessions.set(rollout.sessionId, rollout);
+    }
   }
 
   for (const [sessionId, rollout] of codexSessions) {
@@ -1550,41 +1665,18 @@ export async function buildDailyUsageEvents({
   );
 }
 
-async function listFiles(root, suffix) {
-  if (!existsSync(root)) return [];
-  const result = [];
-  const pending = [root];
-  while (pending.length > 0) {
-    const current = pending.pop();
-    let entries = [];
-    try {
-      entries = await readdir(current, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      const fullPath = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        pending.push(fullPath);
-      } else if (entry.isFile() && entry.name.endsWith(suffix)) {
-        result.push(fullPath);
-      }
-    }
-  }
-  return result;
-}
-
 async function listFilesMatching(root, predicate) {
-  if (!existsSync(root)) return [];
   const result = [];
   const pending = [root];
   while (pending.length > 0) {
     const current = pending.pop();
-    let entries = [];
+    let entries;
     try {
       entries = await readdir(current, { withFileTypes: true });
-    } catch {
-      continue;
+    } catch (error) {
+      // Missing roots are normal for tools the user has never installed.
+      if (current === root && error.code === "ENOENT") continue;
+      throw new Error(`无法完整扫描日志目录（${error.code || "读取失败"}）`, { cause: error });
     }
     for (const entry of entries) {
       const fullPath = path.join(current, entry.name);
@@ -1830,19 +1922,19 @@ async function scanUsage({ ignoreState = false } = {}) {
       id: "codex",
       kind: "codex",
       root: path.join(HOME_DIR, ".codex", "sessions"),
-      suffix: ".jsonl",
+      matches: (name) => CODEX_LOG_SUFFIX.test(name),
     },
     {
       id: "codex-archived",
       kind: "codex",
       root: path.join(HOME_DIR, ".codex", "archived_sessions"),
-      suffix: ".jsonl",
+      matches: (name) => CODEX_LOG_SUFFIX.test(name),
     },
     {
       id: "claude",
       kind: "claude",
       root: path.join(HOME_DIR, ".claude", "projects"),
-      suffix: ".jsonl",
+      matches: (name) => name.endsWith(".jsonl"),
     },
     {
       id: "hermes-log",
@@ -1859,11 +1951,17 @@ async function scanUsage({ ignoreState = false } = {}) {
   ];
 
   let filesChanged = mustRebuild;
+  let codexCompressedFiles = 0;
+  const codexSignatures = new Map();
   for (const source of sources) {
-    source.files ||= await listFiles(source.root, source.suffix);
+    source.files ||= await listFilesMatching(source.root, source.matches);
     logFiles += source.files.length;
     for (const filePath of source.files) {
       const signature = await fileSignature(filePath);
+      if (source.kind === "codex") {
+        codexSignatures.set(filePath, signature);
+        if (filePath.endsWith(CODEX_COMPRESSED_SUFFIX)) codexCompressedFiles += 1;
+      }
       const stateKey = stateFileKey(source.id, source.root, filePath);
       nextFiles[stateKey] = signature;
       if (previousState.files?.[stateKey] !== signature) {
@@ -1871,12 +1969,13 @@ async function scanUsage({ ignoreState = false } = {}) {
       }
     }
   }
-  if (
-    Object.keys(previousState.files || {}).some(
-      (stateKey) => !Object.hasOwn(nextFiles, stateKey),
-    )
-  ) {
+  const previousFileKeys = Object.keys(previousState.files || {});
+  if (previousFileKeys.some((stateKey) => !Object.hasOwn(nextFiles, stateKey))) {
     filesChanged = true;
+  }
+  if (codexCompressedFiles > 0) requireZstdSupport();
+  if (!codexSignatures.size && previousFileKeys.some((key) => /^codex(?:-archived)?:/.test(key))) {
+    throw new Error("本次未找到上次同步的 Codex 日志，暂缓完整校正");
   }
 
   if (!filesChanged) {
@@ -1887,19 +1986,29 @@ async function scanUsage({ ignoreState = false } = {}) {
       sessions: Object.fromEntries(sessions),
       logFiles,
       parsedFiles,
+      codexCompressedFiles,
     };
   }
 
   const dailyEvents = await buildDailyUsageEvents({
-    codexFiles: sources
-      .filter((source) => source.kind === "codex")
-      .flatMap((source) => source.files),
+    codexFiles: [...codexSignatures.keys()],
     claudeFiles: sources
       .filter((source) => source.kind === "claude")
       .flatMap((source) => source.files),
     hermesLogFiles,
     hermesDatabaseFiles,
   });
+  // Codex can archive a live rollout during the scan. Retry before sending
+  // any snapshot that could have missed the replacement.
+  for (const [filePath, signature] of codexSignatures) {
+    const current = await fileSignature(filePath);
+    if (current !== signature && (
+      filePath.endsWith(CODEX_COMPRESSED_SUFFIX) ||
+      Number(current.split(":")[0]) <= Number(signature.split(":")[0])
+    )) {
+      throw new Error("扫描期间 Codex 日志发生变化，暂缓完整校正");
+    }
+  }
   parsedFiles = logFiles;
   const nextSessions = new Map();
   for (const event of dailyEvents) {
@@ -1917,6 +2026,7 @@ async function scanUsage({ ignoreState = false } = {}) {
     sessions: Object.fromEntries(nextSessions),
     logFiles,
     parsedFiles,
+    codexCompressedFiles,
   };
 }
 
@@ -2150,11 +2260,14 @@ async function reconcileEvents(config, events) {
     manifest: {
       schemaVersion: 1,
       eventCount: events.length,
+      verifyReadback: true,
+      retainHistory: true,
       sha256: manifestHash,
       collectorVersion: VERSION,
       pricingVersion: PRICING_VERSION,
     },
-    events,
+    ...(Buffer.byteLength(serializedEvents) > 850 * 1024
+      ? { eventsGzip: gzipSync(serializedEvents).toString("base64") } : {events}),
   });
   if (Buffer.byteLength(requestBody) > 900 * 1024) {
     throw new Error(
@@ -2176,6 +2289,10 @@ async function reconcileEvents(config, events) {
       attempts: 1,
     },
   );
+  if (data.accepted !== events.length || data.manifestHash !== manifestHash ||
+      data.verifiedTokens !== events.reduce((sum, e) => sum + e.totalTokens, 0)) {
+    throw new Error("个人用量回执与本机不一致，已保留上次进度");
+  }
   console.log(
     `权威校正完成：保留 ${numberValue(data.accepted)} 条，清理 ${numberValue(data.deleted)} 条旧记录，重建 ${numberValue(data.affectedDates)} 天`,
   );
@@ -2538,6 +2655,9 @@ async function previewRegularUsage() {
   console.log(
     `扫描 ${scan.logFiles} 个日志分卷，生成 ${scan.events.length} 条去重日记录`,
   );
+  if (scan.codexCompressedFiles > 0) {
+    console.log(`其中 Codex 压缩分卷：${scan.codexCompressedFiles}`);
+  }
   console.log(`总 Token（日记录累计）：${totalTokens.toLocaleString("zh-CN")}`);
   console.log(`其中缓存输入：${cachedInputTokens.toLocaleString("zh-CN")}`);
   console.log(
@@ -2951,12 +3071,13 @@ async function status() {
 }
 
 async function doctor() {
-  const codexPath = path.join(HOME_DIR, ".codex", "sessions");
+  const codexRoots = ["sessions", "archived_sessions"].map((name) => path.join(HOME_DIR, ".codex", name));
   const claudePath = path.join(HOME_DIR, ".claude", "projects");
   const hermesPath = path.join(HOME_DIR, ".hermes", "logs");
   console.log(`Node.js：${process.version}`);
   console.log(`系统：${platform()}-${arch()}`);
-  console.log(`Codex 日志：${existsSync(codexPath) ? "已发现" : "未发现"}`);
+  console.log(`Codex 日志：${codexRoots.some(existsSync) ? "已发现" : "未发现"}`);
+  console.log(`Codex .jsonl.zst：${typeof zlib.createZstdDecompress === "function" ? "支持" : "请升级 Node.js"}`);
   console.log(`Claude Code 日志：${existsSync(claudePath) ? "已发现" : "未发现"}`);
   console.log(`Hermes 日志：${existsSync(hermesPath) ? "已发现" : "未发现"}`);
   const config = await readJson(CONFIG_PATH, {});
